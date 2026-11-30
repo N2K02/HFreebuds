@@ -187,6 +187,7 @@ fun HFreebudsScreen(
             Page.SETTINGS -> EarbudSettingsPage(
                 back,
                 openDual = { subpageFromSettings = true; page = Page.DUAL },
+                openLanguage = { subpageFromSettings = true; page = Page.LANGUAGE },
             )
             Page.FIND -> FindPage(back)
             Page.DUAL -> DualPage(back)

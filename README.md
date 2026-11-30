@@ -21,7 +21,7 @@ Laid out like the official app, in Material 3 Expressive: a home screen with **S
 | **Gestures** | Double-tap, triple-tap, press and hold (and which noise modes it cycles), swipe: each **left and right** separately, plus during calls |
 | **Wear detection** | Pause music when you take an earbud out |
 | **Dual-device connection** | On/off, see the connected phones/computers, set the preferred one, connect, disconnect, forget |
-| **Voice prompts language** | Requests English when supported by the earbuds |
+| **Voice prompts language** | Choose the language; optionally request English when connecting (off by default) |
 | **Find my earbuds** | A loud chirp on the left, right or both earbuds, getting louder |
 | **Audio test** | Play a short test sound for the left or right earbud from Earbud settings |
 | **About** | Model, firmware, hardware version, serial numbers (each earbud) |

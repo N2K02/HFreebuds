@@ -48,6 +48,8 @@ object FindTone {
 
     private fun owns(token: Long): Boolean = synchronized(lock) { ownership.owns(token) }
 
+    val routeVerificationAvailable get() = supportsVerifiedAudioRoute(Build.VERSION.SDK_INT)
+
     private fun matches(device: AudioDeviceInfo?, address: String): Boolean {
         if (device == null || Build.VERSION.SDK_INT < 28) return false
         val bluetooth = device.type in listOf(
@@ -66,6 +68,10 @@ object FindTone {
             val token = ownership.replace()
             _playing.value = null
             _error.value = null
+            if (!routeVerificationAvailable) {
+                _error.value = TONE_UNAVAILABLE_MESSAGE
+                return
+            }
             if (address == null) {
                 _error.value = "Connect your earbuds first."
                 return
@@ -101,8 +107,8 @@ object FindTone {
                     }
                     // Some Android routes are not reported until the track receives PCM.
                     // Prime with silence only. Never use the speaker as a fallback.
-                    while (isActive && owns(token) && !rightRoute() &&
-                        SystemClock.elapsedRealtime() < routeDeadline
+                    while (toneStep(isActive && owns(token), rightRoute(),
+                            SystemClock.elapsedRealtime() < routeDeadline) == ToneStep.PRIME_SILENTLY
                     ) {
                         if (output.write(silence, 0, silence.size, AudioTrack.WRITE_NON_BLOCKING) < 0) break
                         delay(15)
@@ -120,7 +126,7 @@ object FindTone {
                     var sample = 0L
                     var offset = chunk.size
                     while (isActive && owns(token) && SystemClock.elapsedRealtime() - started < duration) {
-                        if (!rightRoute()) {
+                        if (toneStep(isActive && owns(token), rightRoute(), false) != ToneStep.PLAY) {
                             synchronized(lock) {
                                 if (ownership.owns(token)) _error.value = "Media output changed. Sound stopped."
                             }

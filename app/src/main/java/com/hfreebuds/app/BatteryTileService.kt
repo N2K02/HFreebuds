@@ -90,12 +90,12 @@ class BatteryTileService : TileService() {
 
     private fun render(note: String? = null) {
         val tile = qsTile ?: return
-        val saved = selectedAddress()?.let { BatteryCache.load(this, it) }
+        val display = batteryTileDisplay(selectedAddress(), note) { BatteryCache.load(this, it) }
         tile.label = "Earbuds battery"
         tile.icon = Icon.createWithResource(this, R.drawable.ic_tile_battery)
         tile.state = Tile.STATE_INACTIVE
-        tile.subtitle = note ?: saved?.first?.let(BatteryCache::summary) ?: "Tap to check"
-        tile.stateDescription = saved?.second?.let {
+        tile.subtitle = display.subtitle
+        tile.stateDescription = display.checkedAt?.let {
             "Checked " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))
         }
         tile.updateTile()
@@ -107,42 +107,20 @@ object BatteryCache {
     private const val PREFS = "hfreebuds"
 
     fun save(context: Context, address: String, b: Battery) {
-        val key = batteryCacheKey(address) ?: return
-        if (b.left == null && b.right == null && b.case == null && b.global == null) return
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt("${key}Left", b.left ?: -1)
-            .putInt("${key}Right", b.right ?: -1)
-            .putInt("${key}Case", b.case ?: -1)
-            .putInt("${key}Global", b.global ?: -1)
-            .putLong("${key}At", System.currentTimeMillis())
-            .apply()
-    }
-
-    /** The reading and when it was taken, or null if there's none yet. */
-    fun load(context: Context, address: String): Pair<Battery, Long>? {
-        val key = batteryCacheKey(address) ?: return null
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val at = p.getLong("${key}At", 0L).takeIf { it > 0 } ?: return null
-        fun level(key: String) = p.getInt(key, -1).takeIf { it in 0..100 }
-        return Battery(
-            left = level("${key}Left"),
-            right = level("${key}Right"),
-            case = level("${key}Case"),
-            global = level("${key}Global"),
-        ) to at
-    }
-
-    /** e.g. "L 80% · R 75% · Case 60%" (parts that weren't reported are left out). */
-    fun summary(b: Battery): String? {
-        val parts = listOfNotNull(
-            b.left?.let { "L $it%" },
-            b.right?.let { "R $it%" },
-            b.case?.let { "Case $it%" },
-        )
-        return when {
-            parts.isNotEmpty() -> parts.joinToString(" · ")
-            b.global != null -> "${b.global}%"
-            else -> null
+        val values = encodeBatteryReading(address, b, System.currentTimeMillis()) ?: return
+        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        values.forEach { (key, value) ->
+            when (value) {
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                else -> error("Unsupported battery cache field")
+            }
         }
+        editor.apply()
+    }
+
+    fun load(context: Context, address: String): Pair<Battery, Long>? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return decodeBatteryReading(address, { prefs.getInt(it, -1) }, { prefs.getLong(it, 0L) })
     }
 }

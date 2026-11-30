@@ -6,10 +6,10 @@ import android.util.Log
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -98,8 +98,10 @@ object Earbuds {
     @Volatile private var connectingSocket: BluetoothSocket? = null
     private var readerJob: Job? = null
     private var connectJob: Job? = null
+    private val connectionLock = Any()
+    private val connectionAttempt = LatestConnection()
     private val writeLock = Mutex()
-    private val waiting = ConcurrentHashMap<Pair<BluetoothSocket, Int>, CompletableDeferred<HuaweiPacket>>()
+    private val waiting = SessionReplies<BluetoothSocket, HuaweiPacket>()
     private val dualRows = ConcurrentHashMap<Int, DualDevice>()
     private var dualCount = 0
     private val voiceLanguageLock = Any()
@@ -136,48 +138,60 @@ object Earbuds {
 
     @SuppressLint("MissingPermission")
     fun connect(address: String) {
-        if (connectJob?.isActive == true) return
-        val s = _state.value
-        if (s.link == Link.CONNECTED && s.address == address) return
-        disconnect()
-        connectJob = scope.launch {
-            val adapter = app.getSystemService(BluetoothManager::class.java).adapter
-            val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull()
-            if (device == null) {
-                _state.value = EarbudsState(link = Link.FAILED, error = "Unknown device")
-                return@launch
-            }
-            val name = runCatching { device.alias ?: device.name }.getOrNull()
-            val profile = DeviceProfile.forName(runCatching { device.name }.getOrNull() ?: name)
-            _state.value = EarbudsState(link = Link.CONNECTING, deviceName = name, address = address, profile = profile)
-            log("Connecting to $name ($address) as ${profile.name}")
-            val sock = openSocket(device)
-            if (sock == null) {
-                _state.update {
-                    it.copy(
-                        link = Link.FAILED,
-                        error = "Couldn't reach the earbuds. Make sure they're out of the case and connected to this phone.",
-                    )
+        synchronized(connectionLock) {
+            if (sessionTarget(address) != null || connectionAttempt.pendingAddress == address) return
+            disconnect()
+            val attempt = connectionAttempt.start(address)
+            _state.value = EarbudsState(link = Link.CONNECTING, address = address)
+            connectJob = scope.launch(start = CoroutineStart.LAZY) {
+                val device = runCatching {
+                    app.getSystemService(BluetoothManager::class.java).adapter?.getRemoteDevice(address)
+                }.getOrNull()
+                if (device == null) {
+                    failConnection(attempt, "Unknown device")
+                    return@launch
                 }
-                return@launch
-            }
-            // A cancelled connect can unblock after socket.close(): never resurrect
-            // a Bluetooth session once Quit has begun.
-            if (!currentCoroutineContext().isActive) {
-                runCatching { sock.close() }
-                return@launch
-            }
-            socket = sock
-            _state.update { it.copy(link = Link.CONNECTED, error = null) }
-            log("Connected")
-            readerJob = scope.launch { readLoop(sock) }
-            refreshAll()
+                val name = runCatching { device.alias ?: device.name }.getOrNull()
+                val profile = DeviceProfile.forName(runCatching { device.name }.getOrNull() ?: name)
+                synchronized(connectionLock) {
+                    if (!connectionAttempt.owns(attempt)) return@launch
+                    _state.value = EarbudsState(link = Link.CONNECTING, deviceName = name, address = address, profile = profile)
+                }
+                log("Connecting to $name ($address) as ${profile.name}")
+                val sock = openSocket(device, attempt)
+                if (sock == null) {
+                    failConnection(attempt, "Couldn't reach the earbuds. Make sure they're out of the case and connected to this phone.")
+                    return@launch
+                }
+                // A cancelled connect can unblock after socket.close().
+                if (!currentCoroutineContext().isActive) {
+                    runCatching { sock.close() }
+                    return@launch
+                }
+                synchronized(connectionLock) {
+                    if (!connectionAttempt.finish(attempt)) {
+                        runCatching { sock.close() }
+                        return@launch
+                    }
+                    socket = sock
+                    _state.update { it.copy(link = Link.CONNECTED, error = null) }
+                    log("Connected")
+                    readerJob = scope.launch { readLoop(sock) }
+                    scope.launch { refreshAll(sock) }
+                }
+            }.also { it.start() }
+        }
+    }
+
+    private fun failConnection(attempt: Long, message: String): Unit = synchronized(connectionLock) {
+        if (connectionAttempt.finish(attempt)) {
+            _state.update { it.copy(link = Link.FAILED, error = message) }
         }
     }
 
     /** Tries the standard serial-port service first, then the fixed channel some models use. */
     @SuppressLint("MissingPermission")
-    private fun openSocket(device: BluetoothDevice): BluetoothSocket? {
+    private fun openSocket(device: BluetoothDevice, attempt: Long): BluetoothSocket? {
         val attempts = listOf<Pair<String, () -> BluetoothSocket>>(
             "SPP secure" to { device.createRfcommSocketToServiceRecord(SPP) },
             "SPP insecure" to { device.createInsecureRfcommSocketToServiceRecord(SPP) },
@@ -187,17 +201,25 @@ object Earbuds {
         )
         for ((label, make) in attempts) {
             val s = runCatching { make() }.getOrNull() ?: continue
-            connectingSocket = s
+            synchronized(connectionLock) {
+                if (!connectionAttempt.owns(attempt)) {
+                    runCatching { s.close() }
+                    return null
+                }
+                connectingSocket = s
+            }
             try {
                 s.connect()
-                connectingSocket = null
                 log("Opened $label")
                 return s
-            } catch (e: IOException) {
+            } catch (e: Exception) {
+                if (e !is IOException && e !is SecurityException) throw e
                 log("$label failed: ${e.message}")
                 runCatching { s.close() }
             } finally {
-                if (connectingSocket === s) connectingSocket = null
+                synchronized(connectionLock) {
+                    if (connectingSocket === s) connectingSocket = null
+                }
             }
         }
         return null
@@ -210,7 +232,8 @@ object Earbuds {
         scope.coroutineContext.cancelChildren()
     }
 
-    fun disconnect() {
+    fun disconnect(): Unit = synchronized(connectionLock) {
+        connectionAttempt.cancel()
         synchronized(voiceLanguageLock) { englishVoiceRequestSocket = null }
         connectJob?.cancel()
         readerJob?.cancel()
@@ -218,8 +241,7 @@ object Earbuds {
         connectingSocket = null
         runCatching { socket?.close() }
         socket = null
-        waiting.values.forEach { it.cancel() }
-        waiting.clear()
+        waiting.cancelAll()
         if (_state.value.link != Link.DISCONNECTED) {
             _state.update { it.copy(link = Link.DISCONNECTED, hdCalls = null, hdCallsPending = false) }
             log("Disconnected")
@@ -235,22 +257,27 @@ object Earbuds {
                 val n = input.read(buf)
                 if (n < 0) break
                 for (frame in reader.feed(buf, n)) {
-                    if (socket !== sock) return
                     val pkt = HuaweiPacket.parse(frame) ?: continue
-                    // Raw packet formatting/redaction is expensive under bursty Bluetooth traffic.
-                    // Keep diagnostic packet dumps opt-in; connection errors remain visible.
-                    if (Log.isLoggable("HFreebuds-BT", Log.VERBOSE)) log("← $pkt")
-                    handle(sock, pkt)
-                    waiting.remove(sock to pkt.command)?.complete(pkt)
+                    synchronized(connectionLock) {
+                        if (socket !== sock) return
+                        // Raw packet formatting/redaction is expensive under bursty Bluetooth traffic.
+                        if (Log.isLoggable("HFreebuds-BT", Log.VERBOSE)) log("← $pkt")
+                        handle(sock, pkt)
+                        waiting.complete(sock, pkt.command, pkt)
+                    }
                 }
             }
         } catch (e: IOException) {
             log("Link closed: ${e.message}")
         }
-        if (socket === sock) {
-            synchronized(voiceLanguageLock) { if (englishVoiceRequestSocket === sock) englishVoiceRequestSocket = null }
-            socket = null
-            _state.update { it.copy(link = Link.DISCONNECTED, hdCalls = null, hdCallsPending = false, error = "The earbuds disconnected.") }
+        synchronized(connectionLock) {
+            if (socket === sock) {
+                synchronized(voiceLanguageLock) { if (englishVoiceRequestSocket === sock) englishVoiceRequestSocket = null }
+                socket = null
+                waiting.cancelSession(sock)
+                runCatching { sock.close() }
+                _state.update { it.copy(link = Link.DISCONNECTED, hdCalls = null, hdCallsPending = false, error = "The earbuds disconnected.") }
+            }
         }
     }
 
@@ -264,7 +291,9 @@ object Earbuds {
     /** Tiles may release only the idle connection they actually used. */
     fun idleRelease(address: String): (() -> Unit)? {
         val target = sessionTarget(address) ?: return null
-        return { if (!screenOpen && sessionTarget(address) === target) disconnect() }
+        return { synchronized(connectionLock) {
+            if (!screenOpen && sessionTarget(address) === target) disconnect()
+        } }
     }
 
     private suspend fun sendRaw(target: BluetoothSocket, bytes: ByteArray, label: String): Boolean =
@@ -295,13 +324,14 @@ object Earbuds {
     private suspend fun request(
         target: BluetoothSocket, answer: Int, transmit: suspend () -> Boolean,
     ): HuaweiPacket? {
-        val key = target to answer
-        val deferred = CompletableDeferred<HuaweiPacket>()
-        if (waiting.putIfAbsent(key, deferred) != null) return null
+        val deferred = synchronized(connectionLock) {
+            if (sessionTarget() !== target) return null
+            waiting.begin(target, answer)
+        } ?: return null
         return try {
             if (!transmit()) null else withTimeoutOrNull(2500) { deferred.await() }
         } finally {
-            waiting.remove(key, deferred)
+            waiting.remove(target, answer, deferred)
         }
     }
 
@@ -396,8 +426,8 @@ object Earbuds {
                 // Noise control changed with a gesture: read the new mode.
                 p.param(1)?.takeIf { it.size == 1 }?.let { scope.launch { read(sourceSocket, Cmd.ANC_READ, 1, 2) } }
             }
-            Cmd.ANC_READ -> p.params[1]?.takeIf { it.size == 2 }?.let { v ->
-                _state.update { it.copy(ancMode = v[1].u8(), ancLevel = v[0].toInt()) }
+            Cmd.ANC_READ -> parseAncReport(p)?.let { report ->
+                _state.update { it.copy(ancMode = report.mode, ancLevel = report.level) }
             }
             Cmd.AUTO_PAUSE_READ -> p.byte(1)?.let { v -> _state.update { it.copy(autoPause = v == 1) } }
             Cmd.QUALITY_READ -> p.byte(2)?.let { v -> _state.update { it.copy(hdAudio = v == 1) } }
@@ -409,17 +439,11 @@ object Earbuds {
                     eqAvailable = p.params[3]?.takeIf { it.isNotEmpty() }?.map { it.toInt() } ?: s.eqAvailable,
                 )
             }
-            Cmd.DOUBLE_TAP_READ -> _state.update { s ->
-                s.copy(
-                    doubleTap = Gesture(p.byte(1), p.byte(2), p.byte(4)),
-                    doubleTapOptions = p.params[3]?.takeIf { it.isNotEmpty() }?.map { it.toInt() } ?: s.doubleTapOptions,
-                )
+            Cmd.DOUBLE_TAP_READ -> parseTapReport(p)?.let { report ->
+                _state.update { it.copy(doubleTap = report.gesture, doubleTapOptions = report.options ?: it.doubleTapOptions) }
             }
-            Cmd.TRIPLE_TAP_READ -> _state.update { s ->
-                s.copy(
-                    tripleTap = Gesture(p.byte(1), p.byte(2), p.byte(4)),
-                    tripleTapOptions = p.params[3]?.takeIf { it.isNotEmpty() }?.map { it.toInt() } ?: s.tripleTapOptions,
-                )
+            Cmd.TRIPLE_TAP_READ -> parseTapReport(p)?.let { report ->
+                _state.update { it.copy(tripleTap = report.gesture, tripleTapOptions = report.options ?: it.tripleTapOptions) }
             }
             Cmd.LONG_TAP_READ -> if (p.byte(1) != null || p.byte(2) != null) {
                 _state.update { it.copy(longTap = Gesture(p.byte(1), p.byte(2), p.byte(4))) }

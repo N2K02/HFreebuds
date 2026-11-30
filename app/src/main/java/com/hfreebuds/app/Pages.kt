@@ -476,14 +476,17 @@ internal fun EarbudSettingsPage(
         item {
             Panel {
                 Text("Left / right audio test", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Note("Play a short sound in each earbud to check the channels.")
+                Note(if (FindTone.routeVerificationAvailable) "Play a short sound in each earbud to check the channels."
+                    else TONE_UNAVAILABLE_MESSAGE)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { FindTone.play(context, FindTone.Side.LEFT, seconds = 2, rising = false) },
+                        enabled = FindTone.routeVerificationAvailable,
                         modifier = Modifier.weight(1f),
                     ) { Text("Test left") }
                     OutlinedButton(
                         onClick = { FindTone.play(context, FindTone.Side.RIGHT, seconds = 2, rising = false) },
+                        enabled = FindTone.routeVerificationAvailable,
                         modifier = Modifier.weight(1f),
                     ) { Text("Test right") }
                 }
@@ -508,6 +511,10 @@ fun FindPage(onBack: () -> Unit) {
     val playing by FindTone.playing.collectAsState()
     val error by FindTone.error.collectAsState()
     PageScaffold("Find Device", onBack) {
+        if (!FindTone.routeVerificationAvailable) {
+            item { Panel { Text(TONE_UNAVAILABLE_MESSAGE) } }
+            return@PageScaffold
+        }
         error?.let { message -> item { Panel { Text(message) } } }
         item { Spacer(Modifier.height(8.dp)) }
         item {
@@ -726,15 +733,16 @@ fun PhoneAudioPage(onBack: () -> Unit) {
             Panel {
                 Text("Left / right balance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Note("Android sets the balance in Accessibility → Audio adjustment. Use the test tones to check it.")
+                if (!FindTone.routeVerificationAvailable) Note(TONE_UNAVAILABLE_MESSAGE)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val pad = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)
                     FilledTonalButton(onClick = { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) }, contentPadding = pad, modifier = Modifier.weight(1f)) {
                         Text("Settings", maxLines = 1)
                     }
-                    OutlinedButton(onClick = { FindTone.play(context, FindTone.Side.LEFT, seconds = 2, rising = false) }, contentPadding = pad, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { FindTone.play(context, FindTone.Side.LEFT, seconds = 2, rising = false) }, enabled = FindTone.routeVerificationAvailable, contentPadding = pad, modifier = Modifier.weight(1f)) {
                         Text("Test left", maxLines = 1)
                     }
-                    OutlinedButton(onClick = { FindTone.play(context, FindTone.Side.RIGHT, seconds = 2, rising = false) }, contentPadding = pad, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { FindTone.play(context, FindTone.Side.RIGHT, seconds = 2, rising = false) }, enabled = FindTone.routeVerificationAvailable, contentPadding = pad, modifier = Modifier.weight(1f)) {
                         Text("Test right", maxLines = 1)
                     }
                 }

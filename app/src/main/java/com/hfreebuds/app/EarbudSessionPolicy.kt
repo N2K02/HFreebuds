@@ -19,3 +19,14 @@ internal class ToneOwnership {
     fun owns(token: Long): Boolean = generation == token
     fun invalidate() { generation++ }
 }
+
+internal const val TONE_UNAVAILABLE_MESSAGE = "Earbud test sounds need Android 9 or newer to verify the audio output."
+internal fun supportsVerifiedAudioRoute(sdk: Int) = sdk >= 28
+
+internal enum class ToneStep { PRIME_SILENTLY, PLAY, STOP }
+internal fun toneStep(active: Boolean, matchingRoute: Boolean, priming: Boolean): ToneStep = when {
+    !active -> ToneStep.STOP
+    matchingRoute -> ToneStep.PLAY
+    priming -> ToneStep.PRIME_SILENTLY
+    else -> ToneStep.STOP
+}

@@ -464,6 +464,7 @@ private val modeBlurbs = mapOf(
     "Light" to "Ideal for places with a little noise.",
     "Balanced" to "A balance of noise canceling and natural sound.",
     "Deep" to "Strongest noise canceling, for the noisiest places.",
+    "Ultra" to "Strongest noise canceling, for the noisiest places.",
     "Normal" to "Hear your surroundings as they are.",
     "Voice boost" to "Makes voices easier to hear.",
 )

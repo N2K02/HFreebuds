@@ -38,10 +38,28 @@ class ProtocolTest {
         assertEquals("0103", p.params[1]!!.hex())
     }
 
+    /** ANC level writes captured from AI Life on FreeBuds Pro 4: Dynamic, Cozy, General, Ultra. */
+    @Test fun pro4CancelLevelsMatchAiLifeCapture() {
+        val levels = DeviceProfile.forName("HUAWEI FreeBuds Pro 4").cancelLevels
+        assertEquals(listOf("Dynamic" to 3, "Cozy" to 1, "General" to 0, "Ultra" to 2), levels.map { it.label to it.value })
+        val frames = levels.map { HuaweiPacket.write(Cmd.ANC_WRITE, 1 to byteArrayOf(1, it.value.toByte())).toBytes().hex() }
+        assertEquals(listOf("5A0007002B0401020103D17F", "5A0007002B0401020101F13D", "5A0007002B0401020100E11C", "5A0007002B0401020102C15E"), frames)
+    }
+
+    /** Preset writes captured from AI Life on FreeBuds Pro 4 (2B49 1=xx); the earbuds advertise 2, 3, 5, 9, 11, 12. */
+    @Test fun pro4PresetsMatchAiLifeCapture() {
+        val presets = DeviceProfile.forName("HUAWEI FreeBuds Pro 4").eqPresets
+        assertEquals(listOf("Default" to 5, "Bass boost" to 2, "Treble boost" to 3, "Voices" to 9), presets.map { it.label to it.value })
+        val frames = presets.map { HuaweiPacket.write(Cmd.EQ_WRITE, 1 to it.value).toBytes().hex() }
+        assertEquals(listOf("5A0006002B490101056F9E", "5A0006002B490101021F79", "5A0006002B490101030F58", "5A0006002B49010109AE12"), frames)
+    }
+
     @Test fun modelMatching() {
         assertEquals("HUAWEI FreeBuds 5", DeviceProfile.forName("HUAWEI FreeBuds 5").name)
         assertEquals("HUAWEI FreeBuds 5i", DeviceProfile.forName("HUAWEI FreeBuds 5i").name)
         assertEquals("HUAWEI FreeBuds Pro 2", DeviceProfile.forName("HUAWEI FreeBuds Pro 2").name)
+        assertEquals("HUAWEI FreeBuds Pro 3", DeviceProfile.forName("HUAWEI FreeBuds Pro 3").name)
+        assertEquals("HUAWEI FreeBuds Pro 4", DeviceProfile.forName("HUAWEI FreeBuds Pro 4").name)
         assertEquals("HUAWEI FreeBuds Pro", DeviceProfile.forName("HUAWEI FreeBuds Pro").name)
         assertEquals("HUAWEI FreeClip 2", DeviceProfile.forName("HUAWEI FreeClip 2").name)
         assertEquals("HUAWEI FreeBuds SE 4 ANC", DeviceProfile.forName("HUAWEI FreeBuds SE 4 ANC").name)

@@ -99,7 +99,7 @@ object Earbuds {
     private var readerJob: Job? = null
     private var connectJob: Job? = null
     private val writeLock = Mutex()
-    private val waiting = ConcurrentHashMap<Int, CompletableDeferred<HuaweiPacket>>()
+    private val waiting = ConcurrentHashMap<Pair<BluetoothSocket, Int>, CompletableDeferred<HuaweiPacket>>()
     private val dualRows = ConcurrentHashMap<Int, DualDevice>()
     private var dualCount = 0
     private val voiceLanguageLock = Any()
@@ -235,12 +235,13 @@ object Earbuds {
                 val n = input.read(buf)
                 if (n < 0) break
                 for (frame in reader.feed(buf, n)) {
+                    if (socket !== sock) return
                     val pkt = HuaweiPacket.parse(frame) ?: continue
                     // Raw packet formatting/redaction is expensive under bursty Bluetooth traffic.
                     // Keep diagnostic packet dumps opt-in; connection errors remain visible.
                     if (Log.isLoggable("HFreebuds-BT", Log.VERBOSE)) log("← $pkt")
                     handle(sock, pkt)
-                    waiting.remove(pkt.command)?.complete(pkt)
+                    waiting.remove(sock to pkt.command)?.complete(pkt)
                 }
             }
         } catch (e: IOException) {
@@ -253,10 +254,23 @@ object Earbuds {
         }
     }
 
-    private suspend fun sendRaw(bytes: ByteArray, label: String): Boolean = writeLock.withLock {
-        val target = socket ?: return false
-        writeToSocket(target, bytes, label)
+    private fun sessionTarget(expectedAddress: String? = null): BluetoothSocket? {
+        val target = socket ?: return null
+        val state = _state.value
+        return target.takeIf { socket === it && state.link == Link.CONNECTED &&
+            (expectedAddress == null || state.address == expectedAddress) }
     }
+
+    /** Tiles may release only the idle connection they actually used. */
+    fun idleRelease(address: String): (() -> Unit)? {
+        val target = sessionTarget(address) ?: return null
+        return { if (!screenOpen && sessionTarget(address) === target) disconnect() }
+    }
+
+    private suspend fun sendRaw(target: BluetoothSocket, bytes: ByteArray, label: String): Boolean =
+        writeLock.withLock {
+            sendToSession(target, { sessionTarget() }) { writeToSocket(it, bytes, label) }
+        }
 
     // Always use the socket passed by the caller, never a replacement connection.
     private suspend fun writeToSocket(target: BluetoothSocket, bytes: ByteArray, label: String): Boolean {
@@ -274,60 +288,74 @@ object Earbuds {
         }
     }
 
-    suspend fun send(p: HuaweiPacket) = sendRaw(p.toBytes(), p.toString())
+    private suspend fun send(target: BluetoothSocket, p: HuaweiPacket) =
+        sendRaw(target, p.toBytes(), p.toString())
 
-    /** Sends and waits for the answer with the same command (or [answer]). */
-    private suspend fun request(p: HuaweiPacket, answer: Int = p.command, timeoutMs: Long = 2500): HuaweiPacket? {
-        val d = CompletableDeferred<HuaweiPacket>()
-        waiting[answer] = d
-        if (!send(p)) { waiting.remove(answer); return null }
-        return withTimeoutOrNull(timeoutMs) { d.await() }.also { waiting.remove(answer, d) }
+    /** A response can only satisfy a request made on the same RFCOMM connection. */
+    private suspend fun request(
+        target: BluetoothSocket, answer: Int, transmit: suspend () -> Boolean,
+    ): HuaweiPacket? {
+        val key = target to answer
+        val deferred = CompletableDeferred<HuaweiPacket>()
+        if (waiting.putIfAbsent(key, deferred) != null) return null
+        return try {
+            if (!transmit()) null else withTimeoutOrNull(2500) { deferred.await() }
+        } finally {
+            waiting.remove(key, deferred)
+        }
     }
 
-    /** A read: the model's captured request if there is one, else the generic one. */
-    private suspend fun read(command: Int, vararg types: Int): HuaweiPacket? {
+    private suspend fun read(target: BluetoothSocket, command: Int, vararg types: Int): HuaweiPacket? {
+        if (sessionTarget() !== target) return null
         val raw = _state.value.profile?.rawReads?.get(command)
-        if (raw != null) {
-            val d = CompletableDeferred<HuaweiPacket>()
-            waiting[command] = d
-            if (!sendRaw(raw.unhex(), "%04X (captured request)".format(command))) { waiting.remove(command); return null }
-            return withTimeoutOrNull(2500) { d.await() }.also { waiting.remove(command, d) }
+        return request(target, command) {
+            if (raw != null) sendRaw(target, raw.unhex(), "%04X (captured request)".format(command))
+            else send(target, HuaweiPacket.read(command, *types))
         }
-        return request(HuaweiPacket.read(command, *types))
     }
 
     // ---------------------------------------------------------------- reading everything
 
     /** Reads every setting the model may support. Unanswered ones stay null (hidden in the UI). */
-    fun refreshAll() = scope.launch {
-        val p = _state.value.profile ?: return@launch
-        read(Cmd.DEVICE_INFO, *(0..31).toList().toIntArray())
-        read(Cmd.BATTERY_READ, 1, 2, 3)
-        if (p.anc) read(Cmd.ANC_READ, 1, 2)
-        if (p.autoPause) read(Cmd.AUTO_PAUSE_READ, 1)
-        if (p.quality) read(Cmd.QUALITY_READ, 1)
-        if (p.lowLatency) read(Cmd.LOW_LATENCY, 2)
-        if (p.eqPresets.isNotEmpty()) read(Cmd.EQ_READ, 1, 2, 3, 4, 5, 6, 7, 8)
-        if (p.doubleTap) read(Cmd.DOUBLE_TAP_READ, 1, 2)
-        if (p.tripleTap) read(Cmd.TRIPLE_TAP_READ, 1, 2)
-        if (p.longTap) {
-            read(Cmd.LONG_TAP_READ, 1, 2)
-            if (p.longTapAnc) read(Cmd.LONG_TAP_ANC_READ, 1, 2)
-        }
-        if (p.swipe) read(Cmd.SWIPE_READ, 1, 2)
-        if (p.language) read(Cmd.LANGUAGE_READ, 1, 2)
-        if (p.dualConnect) refreshDual()
+    fun refreshAll() {
+        val target = sessionTarget() ?: return
+        scope.launch { refreshAll(target) }
     }
 
-    fun refreshBattery() = scope.launch { read(Cmd.BATTERY_READ, 1, 2, 3) }
+    private suspend fun refreshAll(target: BluetoothSocket) {
+        val p = _state.value.profile ?: return
+        read(target, Cmd.DEVICE_INFO, *(0..31).toList().toIntArray())
+        read(target, Cmd.BATTERY_READ, 1, 2, 3)
+        if (p.anc) read(target, Cmd.ANC_READ, 1, 2)
+        if (p.autoPause) read(target, Cmd.AUTO_PAUSE_READ, 1)
+        if (p.quality) read(target, Cmd.QUALITY_READ, 1)
+        if (p.lowLatency) read(target, Cmd.LOW_LATENCY, 2)
+        if (p.eqPresets.isNotEmpty()) read(target, Cmd.EQ_READ, 1, 2, 3, 4, 5, 6, 7, 8)
+        if (p.doubleTap) read(target, Cmd.DOUBLE_TAP_READ, 1, 2)
+        if (p.tripleTap) read(target, Cmd.TRIPLE_TAP_READ, 1, 2)
+        if (p.longTap) {
+            read(target, Cmd.LONG_TAP_READ, 1, 2)
+            if (p.longTapAnc) read(target, Cmd.LONG_TAP_ANC_READ, 1, 2)
+        }
+        if (p.swipe) read(target, Cmd.SWIPE_READ, 1, 2)
+        if (p.language) read(target, Cmd.LANGUAGE_READ, 1, 2)
+        if (p.dualConnect) refreshDual(target)
+    }
 
-    private suspend fun refreshDual() {
-        read(Cmd.DUAL_READ, 1)
+    fun refreshBattery(expectedAddress: String? = null) {
+        val target = sessionTarget(expectedAddress) ?: return
+        scope.launch { read(target, Cmd.BATTERY_READ, 1, 2, 3) }
+    }
+
+    private suspend fun refreshDual(target: BluetoothSocket) {
+        read(target, Cmd.DUAL_READ, 1)
+        if (sessionTarget() !== target) return
         dualRows.clear()
         dualCount = 0
-        send(HuaweiPacket.read(Cmd.DUAL_LIST, 1))
+        if (!send(target, HuaweiPacket.read(Cmd.DUAL_LIST, 1))) return
         // Rows arrive one packet per device.
         delay(1500)
+        if (sessionTarget() !== target) return
         val rows = (0 until maxOf(dualCount, dualRows.size)).mapNotNull { dualRows[it] }
         if (rows.isNotEmpty()) _state.update { it.copy(dualDevices = rows) }
     }
@@ -335,12 +363,15 @@ object Earbuds {
     // ---------------------------------------------------------------- incoming packets
 
     private fun handle(sourceSocket: BluetoothSocket, p: HuaweiPacket) {
+        if (sessionTarget() !== sourceSocket) return
         when (p.command) {
             Cmd.BATTERY_READ, Cmd.BATTERY_NOTIFY -> {
+                val address = _state.value.address ?: return
                 val lvl = p.params[2]
                 val chg = p.params[3]
                 val tws = _state.value.profile?.tws != false
                 _state.update { s ->
+                    if (s.address != address || socket !== sourceSocket || s.link != Link.CONNECTED) return@update s
                     val old = s.battery ?: Battery()
                     s.copy(
                         battery = old.copy(
@@ -355,12 +386,15 @@ object Earbuds {
                     )
                 }
                 // Kept for the Quick Settings battery tile.
-                _state.value.battery?.let { BatteryCache.save(app, it) }
+                val current = _state.value
+                if (sessionTarget(address) === sourceSocket) {
+                    current.battery?.let { BatteryCache.save(app, address, it) }
+                }
             }
             Cmd.STATE_EVENT -> {
                 p.param(8, 9)?.takeIf { it.size == 1 }?.let { v -> _state.update { it.copy(inEar = v[0].toInt() == 1) } }
                 // Noise control changed with a gesture: read the new mode.
-                p.param(1)?.takeIf { it.size == 1 }?.let { scope.launch { read(Cmd.ANC_READ, 1, 2) } }
+                p.param(1)?.takeIf { it.size == 1 }?.let { scope.launch { read(sourceSocket, Cmd.ANC_READ, 1, 2) } }
             }
             Cmd.ANC_READ -> p.params[1]?.takeIf { it.size == 2 }?.let { v ->
                 _state.update { it.copy(ancMode = v[1].u8(), ancLevel = v[0].toInt()) }
@@ -415,7 +449,7 @@ object Earbuds {
                     autoConnect = if (_state.value.profile?.dualAutoConnect == true) p.params[8]?.getOrNull(0)?.toInt() == 1 else null,
                 )
             }
-            Cmd.DUAL_CHANGED -> scope.launch { refreshDual() }
+            Cmd.DUAL_CHANGED -> scope.launch { refreshDual(sourceSocket) }
             Cmd.DEVICE_INFO -> {
                 fun str(t: Int) = p.params[t]?.let { String(it, Charsets.UTF_8).trim { c -> c <= ' ' } }?.takeIf { it.isNotEmpty() }
                 var ls: String? = null
@@ -439,75 +473,90 @@ object Earbuds {
 
     // ---------------------------------------------------------------- settings
 
-    private fun write(p: HuaweiPacket, then: (suspend () -> Unit)? = null) = scope.launch {
-        send(p)
-        delay(400)
-        then?.invoke()
+    private fun write(p: HuaweiPacket, target: BluetoothSocket? = sessionTarget(),
+        then: (suspend (BluetoothSocket) -> Unit)? = null,
+    ) {
+        target ?: return
+        scope.launch {
+            writeThenRefresh(
+                send = { send(target, p) },
+                wait = { delay(400) },
+                stillCurrent = { sessionTarget() === target },
+                refresh = { then?.invoke(target) },
+            )
+        }
     }
 
     /** [mode] 0 off, 1 noise cancelling, 2 awareness. [level] null = the earbuds' default. */
-    fun setAnc(mode: Int, level: Int? = null) {
+    fun setAnc(mode: Int, level: Int? = null, expectedAddress: String? = null) {
+        val target = sessionTarget(expectedAddress) ?: return
         val second = when {
             mode == 0 -> 0x00
             level != null -> level
             else -> 0xFF
         }
-        _state.update { it.copy(ancMode = mode, ancLevel = if (mode == 0) it.ancLevel else level ?: it.ancLevel) }
-        write(HuaweiPacket.write(Cmd.ANC_WRITE, 1 to byteArrayOf(mode.toByte(), second.toByte()))) { read(Cmd.ANC_READ, 1, 2) }
+        _state.update { if (sessionTarget() === target) it.copy(ancMode = mode, ancLevel = if (mode == 0) it.ancLevel else level ?: it.ancLevel) else it }
+        write(HuaweiPacket.write(Cmd.ANC_WRITE, 1 to byteArrayOf(mode.toByte(), second.toByte())), target) { read(it, Cmd.ANC_READ, 1, 2) }
     }
 
     fun setAutoPause(on: Boolean) {
-        _state.update { it.copy(autoPause = on) }
-        write(HuaweiPacket.write(Cmd.AUTO_PAUSE_WRITE, 1 to on)) { read(Cmd.AUTO_PAUSE_READ, 1) }
+        val target = sessionTarget() ?: return
+        _state.update { if (sessionTarget() === target) it.copy(autoPause = on) else it }
+        write(HuaweiPacket.write(Cmd.AUTO_PAUSE_WRITE, 1 to on), target) { read(it, Cmd.AUTO_PAUSE_READ, 1) }
     }
 
     /** No startup query was observed; only the earbud's 2B46 report confirms the state. */
     fun setHdCalls(enabled: Boolean) {
+        val target = sessionTarget() ?: return
         val before = _state.value
         if (before.link != Link.CONNECTED || before.profile != DeviceProfile.FREEBUDS_5 || before.hdCallsPending) return
-        _state.update { it.copy(hdCalls = null, hdCallsPending = true) }
+        _state.update { if (sessionTarget() === target) it.copy(hdCalls = null, hdCallsPending = true) else it }
         scope.launch {
             try {
-                request(HdCallsProtocol.set(enabled), answer = Cmd.HD_CALLS_REPORT)
+                request(target, Cmd.HD_CALLS_REPORT) { send(target, HdCallsProtocol.set(enabled)) }
             } finally {
                 _state.update { current ->
-                    if (current.address == before.address) current.copy(hdCallsPending = false) else current
+                    if (sessionTarget(before.address) === target) current.copy(hdCallsPending = false) else current
                 }
             }
         }
     }
 
     fun setHdAudio(on: Boolean) {
-        _state.update { it.copy(hdAudio = on) }
-        write(HuaweiPacket.write(Cmd.QUALITY_WRITE, 1 to on)) { read(Cmd.QUALITY_READ, 1) }
+        val target = sessionTarget() ?: return
+        _state.update { if (sessionTarget() === target) it.copy(hdAudio = on) else it }
+        write(HuaweiPacket.write(Cmd.QUALITY_WRITE, 1 to on), target) { read(it, Cmd.QUALITY_READ, 1) }
     }
 
     fun setLowLatency(on: Boolean) {
-        _state.update { it.copy(lowLatency = on) }
-        write(HuaweiPacket.write(Cmd.LOW_LATENCY, 1 to on)) { delay(600); read(Cmd.LOW_LATENCY, 2) }
+        val target = sessionTarget() ?: return
+        _state.update { if (sessionTarget() === target) it.copy(lowLatency = on) else it }
+        write(HuaweiPacket.write(Cmd.LOW_LATENCY, 1 to on), target) { delay(600); read(it, Cmd.LOW_LATENCY, 2) }
     }
 
     fun setEq(preset: Int) {
-        _state.update { it.copy(eqPreset = preset) }
-        write(HuaweiPacket.write(Cmd.EQ_WRITE, 1 to preset)) { read(Cmd.EQ_READ, 1, 2, 3, 4, 5, 6, 7, 8) }
+        val target = sessionTarget() ?: return
+        _state.update { if (sessionTarget() === target) it.copy(eqPreset = preset) else it }
+        write(HuaweiPacket.write(Cmd.EQ_WRITE, 1 to preset), target) { read(it, Cmd.EQ_READ, 1, 2, 3, 4, 5, 6, 7, 8) }
     }
 
     /** [side] 1 left, 2 right, 4 in call. */
     fun setDoubleTap(side: Int, action: Int) =
-        write(HuaweiPacket.write(Cmd.DOUBLE_TAP_WRITE, side to action)) { read(Cmd.DOUBLE_TAP_READ, 1, 2) }
+        write(HuaweiPacket.write(Cmd.DOUBLE_TAP_WRITE, side to action)) { read(it, Cmd.DOUBLE_TAP_READ, 1, 2) }
 
     fun setTripleTap(side: Int, action: Int) =
-        write(HuaweiPacket.write(Cmd.TRIPLE_TAP_WRITE, side to action)) { read(Cmd.TRIPLE_TAP_READ, 1, 2) }
+        write(HuaweiPacket.write(Cmd.TRIPLE_TAP_WRITE, side to action)) { read(it, Cmd.TRIPLE_TAP_READ, 1, 2) }
 
     fun setLongTap(side: Int, action: Int) =
-        write(HuaweiPacket.write(Cmd.LONG_TAP_WRITE, side to action)) { read(Cmd.LONG_TAP_READ, 1, 2) }
+        write(HuaweiPacket.write(Cmd.LONG_TAP_WRITE, side to action)) { read(it, Cmd.LONG_TAP_READ, 1, 2) }
 
     fun setLongTapAnc(side: Int, cycle: Int) =
-        write(HuaweiPacket.write(Cmd.LONG_TAP_ANC_WRITE, side to cycle)) { read(Cmd.LONG_TAP_ANC_READ, 1, 2) }
+        write(HuaweiPacket.write(Cmd.LONG_TAP_ANC_WRITE, side to cycle)) { read(it, Cmd.LONG_TAP_ANC_READ, 1, 2) }
 
     fun setSwipe(action: Int) {
-        _state.update { it.copy(swipe = action) }
-        write(HuaweiPacket.write(Cmd.SWIPE_WRITE, 1 to action, 2 to action)) { read(Cmd.SWIPE_READ, 1, 2) }
+        val target = sessionTarget() ?: return
+        _state.update { if (sessionTarget() === target) it.copy(swipe = action) else it }
+        write(HuaweiPacket.write(Cmd.SWIPE_WRITE, 1 to action, 2 to action), target) { read(it, Cmd.SWIPE_READ, 1, 2) }
     }
 
     /**
@@ -565,15 +614,16 @@ object Earbuds {
     )
 
     fun setDualEnabled(on: Boolean) {
-        _state.update { it.copy(dualEnabled = on) }
-        write(HuaweiPacket.write(Cmd.DUAL_WRITE, 1 to on)) { refreshDual() }
+        val target = sessionTarget() ?: return
+        _state.update { if (sessionTarget() === target) it.copy(dualEnabled = on) else it }
+        write(HuaweiPacket.write(Cmd.DUAL_WRITE, 1 to on), target) { refreshDual(it) }
     }
 
     private fun macBytes(mac: String) = mac.replace(":", "").unhex()
 
-    fun setDualPreferred(mac: String) = write(HuaweiPacket.write(Cmd.DUAL_PREFERRED, 1 to macBytes(mac))) { delay(800); refreshDual() }
+    fun setDualPreferred(mac: String) = write(HuaweiPacket.write(Cmd.DUAL_PREFERRED, 1 to macBytes(mac))) { delay(800); refreshDual(it) }
 
     /** 1 connect, 2 disconnect, 3 forget, 4 auto-connect on, 5 auto-connect off. */
     fun dualCommand(action: Int, mac: String) =
-        write(HuaweiPacket.write(Cmd.DUAL_EXECUTE, action to macBytes(mac))) { delay(1500); refreshDual() }
+        write(HuaweiPacket.write(Cmd.DUAL_EXECUTE, action to macBytes(mac))) { delay(1500); refreshDual(it) }
 }

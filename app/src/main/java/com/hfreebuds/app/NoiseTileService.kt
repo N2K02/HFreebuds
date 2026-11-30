@@ -35,41 +35,52 @@ class NoiseTileService : TileService() {
         Earbuds.init(this)
         qsTile?.apply { subtitle = "Connecting…"; state = Tile.STATE_UNAVAILABLE; updateTile() }
         scope.launch {
-            if (!Earbuds.isConnected) Earbuds.connect(address)
-            val s = withTimeoutOrNull(10_000) { Earbuds.state.first { it.ancMode != null || it.link == Link.FAILED } }
+            val active = Earbuds.state.value
+            if ((active.address != address || active.link != Link.CONNECTED) && !Earbuds.screenOpen) {
+                Earbuds.connect(address)
+            }
+            val s = withTimeoutOrNull(10_000) {
+                Earbuds.state.first {
+                    it.address == address && (it.link == Link.FAILED ||
+                        it.link == Link.CONNECTED && it.ancMode != null)
+                }
+            }
             if (s == null || s.ancMode == null) {
                 qsTile?.apply { subtitle = "Not connected"; state = Tile.STATE_INACTIVE; updateTile() }
-                releaseLater()
+                releaseLater(address)
                 return@launch
             }
             val modes = if (s.profile?.awareness == true) listOf(0, 1, 2) else listOf(0, 1)
             val next = modes[(modes.indexOf(s.ancMode).coerceAtLeast(0) + 1) % modes.size]
-            Earbuds.setAnc(next)
+            Earbuds.setAnc(next, expectedAddress = address)
             delay(300)
             render(Earbuds.state.value)
-            releaseLater()
+            releaseLater(address)
         }
     }
 
     /** Lets go of the earbuds after a while unless the app is open. */
-    private fun releaseLater() {
+    private fun releaseLater(address: String) {
+        val release = Earbuds.idleRelease(address) ?: return
         releaseJob?.cancel()
         releaseJob = scope.launch {
             delay(20_000)
-            if (!Earbuds.screenOpen) Earbuds.disconnect()
+            release()
         }
     }
 
     private fun render(s: EarbudsState) {
         val tile = qsTile ?: return
         tile.label = "Noise control"
-        tile.subtitle = when (s.ancMode) {
+        val selected = getSharedPreferences("hfreebuds", Context.MODE_PRIVATE).getString("address", null)
+        val mode = s.ancMode.takeIf { selected != null && s.address == selected && s.link == Link.CONNECTED }
+        tile.subtitle = when (mode) {
             0 -> "Off"
             1 -> "Noise cancelling"
             2 -> "Awareness"
             else -> "Tap to switch"
         }
-        tile.state = if (s.ancMode == 1 || s.ancMode == 2) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.state = if (mode == 1 || mode == 2) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.icon = Icon.createWithResource(this, R.drawable.ic_tile)
         tile.updateTile()
     }

@@ -44,46 +44,53 @@ class BatteryTileService : TileService() {
         super.onDestroy()
     }
 
+    private fun selectedAddress() =
+        getSharedPreferences("hfreebuds", Context.MODE_PRIVATE).getString("address", null)
+
     override fun onClick() {
         super.onClick()
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return
-        val address = getSharedPreferences("hfreebuds", Context.MODE_PRIVATE).getString("address", null) ?: return
+        val address = selectedAddress() ?: return
         Earbuds.init(this)
         qsTile?.apply { subtitle = "Checking…"; updateTile() }
         scope.launch {
-            val before = BatteryCache.load(this@BatteryTileService)?.second ?: 0L
-            if (Earbuds.isConnected) Earbuds.refreshBattery() else Earbuds.connect(address)
-            // Wait for a reading newer than the one shown, or for the connection to fail.
-            // (connect() resets an old failure straight away, so FAILED here is a new one.)
-            withTimeoutOrNull(10_000) {
-                while (Earbuds.state.value.link != Link.FAILED &&
-                    (BatteryCache.load(this@BatteryTileService)?.second ?: 0L) <= before
-                ) {
+            val before = BatteryCache.load(this@BatteryTileService, address)?.second ?: 0L
+            val initial = Earbuds.state.value
+            if (initial.link == Link.CONNECTED && initial.address == address) Earbuds.refreshBattery(address)
+            else if (!Earbuds.screenOpen) Earbuds.connect(address)
+
+            val fresh = withTimeoutOrNull(10_000) {
+                while (selectedAddress() == address) {
+                    val state = Earbuds.state.value
+                    if (state.link == Link.FAILED && state.address == address) break
+                    if (state.link == Link.CONNECTED && state.address == address &&
+                        (BatteryCache.load(this@BatteryTileService, address)?.second ?: 0L) > before
+                    ) return@withTimeoutOrNull true
                     delay(200)
                 }
-            }
-            val s = Earbuds.state.value
-            if (s.link == Link.FAILED || s.battery == null) {
-                render(note = "Not connected")
-            } else {
-                render()
-            }
-            releaseLater()
+                false
+            } == true
+            if (selectedAddress() == address) {
+                val cached = BatteryCache.load(this@BatteryTileService, address)
+                render(if (!fresh && cached == null) "Not connected" else null)
+            } else render()
+            releaseLater(address)
         }
     }
 
     /** Lets go of the earbuds after a while unless the app is open. */
-    private fun releaseLater() {
+    private fun releaseLater(address: String) {
+        val release = Earbuds.idleRelease(address) ?: return
         releaseJob?.cancel()
         releaseJob = scope.launch {
             delay(20_000)
-            if (!Earbuds.screenOpen) Earbuds.disconnect()
+            release()
         }
     }
 
     private fun render(note: String? = null) {
         val tile = qsTile ?: return
-        val saved = BatteryCache.load(this)
+        val saved = selectedAddress()?.let { BatteryCache.load(this, it) }
         tile.label = "Earbuds battery"
         tile.icon = Icon.createWithResource(this, R.drawable.ic_tile_battery)
         tile.state = Tile.STATE_INACTIVE
@@ -99,27 +106,29 @@ class BatteryTileService : TileService() {
 object BatteryCache {
     private const val PREFS = "hfreebuds"
 
-    fun save(context: Context, b: Battery) {
+    fun save(context: Context, address: String, b: Battery) {
+        val key = batteryCacheKey(address) ?: return
         if (b.left == null && b.right == null && b.case == null && b.global == null) return
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt("battLeft", b.left ?: -1)
-            .putInt("battRight", b.right ?: -1)
-            .putInt("battCase", b.case ?: -1)
-            .putInt("battGlobal", b.global ?: -1)
-            .putLong("battAt", System.currentTimeMillis())
+            .putInt("${key}Left", b.left ?: -1)
+            .putInt("${key}Right", b.right ?: -1)
+            .putInt("${key}Case", b.case ?: -1)
+            .putInt("${key}Global", b.global ?: -1)
+            .putLong("${key}At", System.currentTimeMillis())
             .apply()
     }
 
     /** The reading and when it was taken, or null if there's none yet. */
-    fun load(context: Context): Pair<Battery, Long>? {
+    fun load(context: Context, address: String): Pair<Battery, Long>? {
+        val key = batteryCacheKey(address) ?: return null
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val at = p.getLong("battAt", 0L).takeIf { it > 0 } ?: return null
+        val at = p.getLong("${key}At", 0L).takeIf { it > 0 } ?: return null
         fun level(key: String) = p.getInt(key, -1).takeIf { it in 0..100 }
         return Battery(
-            left = level("battLeft"),
-            right = level("battRight"),
-            case = level("battCase"),
-            global = level("battGlobal"),
+            left = level("${key}Left"),
+            right = level("${key}Right"),
+            case = level("${key}Case"),
+            global = level("${key}Global"),
         ) to at
     }
 

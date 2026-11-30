@@ -414,7 +414,9 @@ internal fun EarbudSettingsPage(
 ) {
     val s by Earbuds.state.collectAsState()
     val context = LocalContext.current
+    val toneError by FindTone.error.collectAsState()
     PageScaffold("Earbud settings", onBack) {
+        toneError?.let { message -> item { Panel { Text(message) } } }
         if (s.dualEnabled != null) {
             item { GroupLabel("Connect preference") }
             item {
@@ -504,7 +506,9 @@ fun FindPage(onBack: () -> Unit) {
     val s by Earbuds.state.collectAsState()
     val context = LocalContext.current
     val playing by FindTone.playing.collectAsState()
+    val error by FindTone.error.collectAsState()
     PageScaffold("Find Device", onBack) {
+        error?.let { message -> item { Panel { Text(message) } } }
         item { Spacer(Modifier.height(8.dp)) }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -695,9 +699,11 @@ fun PhoneAudioPage(onBack: () -> Unit) {
     LaunchedEffect(s.address) { load() }
     fun open(action: String) = runCatching { context.startActivity(Intent(action)) }
 
+    val toneError by FindTone.error.collectAsState()
     PageScaffold("Phone audio", onBack, actions = {
         IconButton(onClick = { scope.launch { load() } }) { Icon(Icons.Rounded.Refresh, "Refresh") }
     }) {
+        toneError?.let { message -> item { Panel { Text(message) } } }
         item {
             Panel {
                 Text("Bluetooth codec", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

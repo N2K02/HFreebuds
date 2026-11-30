@@ -46,6 +46,10 @@ data class DeviceProfile(
         private val levels4 = listOf(Option(3, "Smart"), Option(1, "Light"), Option(0, "Balanced"), Option(2, "Deep"))
         private val levels3 = listOf(Option(1, "Light"), Option(0, "Balanced"), Option(2, "Deep"))
         private val levelsPro3 = listOf(Option(1, "Smart"), Option(0, "Light"), Option(2, "Balanced"), Option(3, "Deep"))
+        // Pro 4 values captured from AI Life (ANC write 2B04 1=01xx); names as in Huawei's English UI.
+        private val levelsPro4 = listOf(Option(3, "Dynamic"), Option(1, "Cozy"), Option(0, "General"), Option(2, "Ultra"))
+        // The Pro 4 advertise presets 2, 3, 5, 9, 11, 12; the names of 11 and 12 are not confirmed yet.
+        private val presetsPro4 = listOf(Option(5, "Default"), Option(2, "Bass boost"), Option(3, "Treble boost"), Option(9, "Voices"))
         private val awarenessBoost = listOf(Option(2, "Normal"), Option(1, "Voice boost"))
 
         val FREEBUDS_5 = DeviceProfile(
@@ -98,10 +102,17 @@ data class DeviceProfile(
                 longTap = true, longTapRight = true, swipe = true, language = true, dualConnect = true,
             ),
             DeviceProfile(
-                "HUAWEI FreeBuds Pro 3", listOf("freebudspro3", "freebudspro4", "freeclip"), anc = true, awareness = true,
+                "HUAWEI FreeBuds Pro 3", listOf("freebudspro3", "freeclip"), anc = true, awareness = true,
                 cancelLevels = levelsPro3, awarenessLevels = awarenessBoost, inEar = true, autoPause = true, quality = true,
                 lowLatency = true, eqPresets = presetsPro, doubleTap = true, longTap = true, longTapRight = true, swipe = true,
                 language = true, dualConnect = true,
+            ),
+            DeviceProfile(
+                "HUAWEI FreeBuds Pro 4", listOf("freebudspro4"), anc = true, awareness = true,
+                cancelLevels = levelsPro4, awarenessLevels = awarenessBoost, inEar = true, autoPause = true, quality = true,
+                lowLatency = true, eqPresets = presetsPro4, doubleTap = true, doubleTapInCall = true, tripleTap = true,
+                longTap = true, longTapRight = true, swipe = true, language = true, dualConnect = true,
+                verified = setOf("battery", "anc", "autoPause", "quality", "lowLatency", "eq", "gestures", "dual"),
             ),
             DeviceProfile(
                 "HUAWEI FreeBuds Pro 5", listOf("freebudspro5"), anc = true, awareness = true, cancelLevels = levels4,

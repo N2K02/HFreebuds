@@ -410,6 +410,7 @@ fun WearPage(onBack: () -> Unit) {
 internal fun EarbudSettingsPage(
     onBack: () -> Unit,
     openDual: () -> Unit,
+    openLanguage: () -> Unit,
 ) {
     val s by Earbuds.state.collectAsState()
     val context = LocalContext.current
@@ -486,7 +487,11 @@ internal fun EarbudSettingsPage(
                 }
             }
         }
-        if (s.hdAudio == null && s.lowLatency == null && s.dualEnabled == null && s.profile != DeviceProfile.FREEBUDS_5) {
+        s.languages?.takeIf { it.isNotEmpty() }?.let { languages ->
+            item { GroupLabel("Voice prompts") }
+            item { NavRow(0, 1, "Voice prompts language", Earbuds.savedLanguage(s.address)?.takeIf { it in languages }, onClick = openLanguage) }
+        }
+        if (s.hdAudio == null && s.lowLatency == null && s.dualEnabled == null && s.languages.isNullOrEmpty() && s.profile != DeviceProfile.FREEBUDS_5) {
             item { Panel { Text("These earbuds don't report any of these settings (or aren't connected).") } }
         }
     }
@@ -636,26 +641,28 @@ fun DualPage(onBack: () -> Unit) {
 fun LanguagePage(onBack: () -> Unit) {
     val s by Earbuds.state.collectAsState()
     val languages = s.languages.orEmpty()
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("hfreebuds", Context.MODE_PRIVATE) }
-    val key = "language_${s.address}"
-    var saved by remember(s.address) { mutableStateOf(prefs.getString(key, null)) }
-    // The earbuds don't report their language: show the one picked here, English until then.
-    val english = languages.firstOrNull { it.equals("en-GB", true) || it.equals("en-US", true) }
-        ?: languages.firstOrNull { it.startsWith("en", true) }
-    val current = saved?.takeIf { it in languages } ?: english
+    // The earbuds don't report their language: show only the one picked here.
+    var saved by remember(s.address) { mutableStateOf(Earbuds.savedLanguage(s.address)) }
+    var autoEnglish by remember { mutableStateOf(Earbuds.autoEnglish) }
+    val current = saved?.takeIf { it in languages }
     PageScaffold("Voice prompts language", onBack) {
+        item {
+            SwitchItem(0, 1, "Set English when connecting", "Applies from the next connection, unless you picked a language below", autoEnglish) {
+                autoEnglish = it
+                Earbuds.autoEnglish = it
+            }
+        }
         if (languages.isEmpty()) item { Panel { Text("These earbuds didn't report any languages.") } }
         languages.forEachIndexed { i, l ->
             item {
                 RadioItem(i, languages.size, l, null, current == l) {
                     saved = l
-                    prefs.edit().putString(key, l).apply()
+                    Earbuds.saveLanguage(s.address, l)
                     Earbuds.setLanguage(l)
                 }
             }
         }
-        item { Note("English is shown until you choose another. The earbuds don't report which language is active.", Modifier.padding(horizontal = 12.dp)) }
+        item { Note("The earbuds don't report which language is active, so nothing is selected until you choose one here.", Modifier.padding(horizontal = 12.dp)) }
     }
 }
 

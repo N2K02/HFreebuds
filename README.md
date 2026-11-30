@@ -21,7 +21,7 @@ Laid out like the official app, in Material 3 Expressive: a home screen with **S
 | **Gestures** | Double-tap, triple-tap, press and hold (and which noise modes it cycles), swipe: each **left and right** separately, plus during calls |
 | **Wear detection** | Pause music when you take an earbud out |
 | **Dual-device connection** | On/off, see the connected phones/computers, set the preferred one, connect, disconnect, forget |
-| **Voice prompts language** | Requests English when supported by the earbuds |
+| **Voice prompts language** | Choose the language; optionally request English when connecting (off by default) |
 | **Find my earbuds** | A loud chirp on the left, right or both earbuds, getting louder |
 | **Audio test** | Play a short test sound for the left or right earbud from Earbud settings |
 | **About** | Model, firmware, hardware version, serial numbers (each earbud) |
@@ -35,7 +35,8 @@ Laid out like the official app, in Material 3 Expressive: a home screen with **S
 Each model has a profile of what it supports. Every section also only appears when the earbuds actually answer, so unlisted Huawei / Honor earbuds get whatever they support.
 
 - **HUAWEI FreeBuds 5**: battery, noise control (Smart / Light / Balanced), equalizer, HD audio, low latency and wear detection match packets captured from the official app. Gestures, dual connection and language use the protocol shared by the other models and are marked "not tested on this model yet" in the app.
-- FreeBuds 5i, 6i, 4i, 3, Pro, Pro 2, Pro 3, Pro 4, Pro 5, SE, SE 2, SE 3, SE 4 ANC, FreeClip, FreeClip 2, FreeBuds Studio, FreeLace Pro, FreeLace Pro 2, Honor Earbuds 2 / 2 SE / 2 Lite, FreeBuds 4.
+- **HUAWEI FreeBuds Pro 4**: battery, noise control (Dynamic / Cozy / General / Ultra), equalizer presets, auto-pause, sound quality, low latency, gestures and dual connection match packets captured from the official app.
+- FreeBuds 5i, 6i, 4i, 3, Pro, Pro 2, Pro 3, Pro 5, SE, SE 2, SE 3, SE 4 ANC, FreeClip, FreeClip 2, FreeBuds Studio, FreeLace Pro, FreeLace Pro 2, Honor Earbuds 2 / 2 SE / 2 Lite, FreeBuds 4.
 
 ### What Android doesn't allow
 

@@ -110,6 +110,18 @@ object Earbuds {
         app = context.applicationContext
     }
 
+    /** Off unless chosen: requesting English replaces whatever language the earbuds were set to. */
+    var autoEnglish: Boolean
+        get() = prefs.getBoolean("auto_english", false)
+        set(value) = prefs.edit().putBoolean("auto_english", value).apply()
+
+    /** The voice prompt language picked in the app for this device; the earbuds don't report theirs. */
+    fun savedLanguage(address: String?): String? = prefs.getString("language_$address", null)
+
+    fun saveLanguage(address: String?, locale: String) = prefs.edit().putString("language_$address", locale).apply()
+
+    private val prefs get() = app.getSharedPreferences("hfreebuds", Context.MODE_PRIVATE)
+
     private fun log(line: String) {
         AppLog.add("BT", line)
     }
@@ -491,7 +503,10 @@ object Earbuds {
         write(HuaweiPacket.write(Cmd.SWIPE_WRITE, 1 to action, 2 to action)) { read(Cmd.SWIPE_READ, 1, 2) }
     }
 
-    /** Request English once per connection, only when the earbuds advertise it. */
+    /**
+     * Request English on the first language read of a connection, when the user opted in, the earbuds
+     * advertise it, and no language was picked for this device. Later reads never trigger it.
+     */
     private fun applyDefaultEnglish(languages: List<String>) {
         val locale = chooseEnglishVoiceLanguage(languages) ?: return
         val activeSocket = socket ?: return
@@ -499,6 +514,7 @@ object Earbuds {
             if (englishVoiceRequestSocket === activeSocket) return
             englishVoiceRequestSocket = activeSocket
         }
+        if (!autoEnglish || savedLanguage(_state.value.address) in languages) return
         scope.launch {
             val sent = if (socket === activeSocket && _state.value.link == Link.CONNECTED) {
                 send(HuaweiPacket.write(Cmd.LANGUAGE_WRITE, 1 to locale, 2 to 1))

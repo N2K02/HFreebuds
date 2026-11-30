@@ -94,7 +94,7 @@ object Earbuds {
     val state: StateFlow<EarbudsState> = _state
 
 
-    private var socket: BluetoothSocket? = null
+    @Volatile private var socket: BluetoothSocket? = null
     @Volatile private var connectingSocket: BluetoothSocket? = null
     private var readerJob: Job? = null
     private var connectJob: Job? = null
@@ -118,7 +118,7 @@ object Earbuds {
     /** The voice prompt language picked in the app for this device; the earbuds don't report theirs. */
     fun savedLanguage(address: String?): String? = prefs.getString("language_$address", null)
 
-    fun saveLanguage(address: String?, locale: String) = prefs.edit().putString("language_$address", locale).apply()
+    private fun saveLanguage(address: String, locale: String) = prefs.edit().putString("language_$address", locale).apply()
 
     private val prefs get() = app.getSharedPreferences("hfreebuds", Context.MODE_PRIVATE)
 
@@ -239,7 +239,7 @@ object Earbuds {
                     // Raw packet formatting/redaction is expensive under bursty Bluetooth traffic.
                     // Keep diagnostic packet dumps opt-in; connection errors remain visible.
                     if (Log.isLoggable("HFreebuds-BT", Log.VERBOSE)) log("← $pkt")
-                    handle(pkt)
+                    handle(sock, pkt)
                     waiting.remove(pkt.command)?.complete(pkt)
                 }
             }
@@ -254,8 +254,14 @@ object Earbuds {
     }
 
     private suspend fun sendRaw(bytes: ByteArray, label: String): Boolean = writeLock.withLock {
-        val out = socket?.outputStream ?: return false
-        try {
+        val target = socket ?: return false
+        writeToSocket(target, bytes, label)
+    }
+
+    // Always use the socket passed by the caller, never a replacement connection.
+    private suspend fun writeToSocket(target: BluetoothSocket, bytes: ByteArray, label: String): Boolean {
+        return try {
+            val out = target.outputStream
             withContext(Dispatchers.IO) {
                 out.write(bytes)
                 out.flush()
@@ -328,7 +334,7 @@ object Earbuds {
 
     // ---------------------------------------------------------------- incoming packets
 
-    private fun handle(p: HuaweiPacket) {
+    private fun handle(sourceSocket: BluetoothSocket, p: HuaweiPacket) {
         when (p.command) {
             Cmd.BATTERY_READ, Cmd.BATTERY_NOTIFY -> {
                 val lvl = p.params[2]
@@ -390,8 +396,9 @@ object Earbuds {
             Cmd.SWIPE_READ -> p.byte(1)?.let { v -> _state.update { it.copy(swipe = v) } }
             Cmd.LANGUAGE_READ -> p.params[3]?.takeIf { it.size > 1 }?.let { v ->
                 val list = String(v, Charsets.UTF_8).split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                if (socket !== sourceSocket) return
                 _state.update { it.copy(languages = list) }
-                applyDefaultEnglish(list)
+                applyDefaultEnglish(sourceSocket, list)
             }
             Cmd.DUAL_READ -> p.byte(1)?.let { v -> _state.update { it.copy(dualEnabled = v == 1) } }
             Cmd.DUAL_LIST -> {
@@ -507,26 +514,55 @@ object Earbuds {
      * Request English on the first language read of a connection, when the user opted in, the earbuds
      * advertise it, and no language was picked for this device. Later reads never trigger it.
      */
-    private fun applyDefaultEnglish(languages: List<String>) {
+    private fun applyDefaultEnglish(target: BluetoothSocket, languages: List<String>) {
         val locale = chooseEnglishVoiceLanguage(languages) ?: return
-        val activeSocket = socket ?: return
+        val address = _state.value.address ?: return
+        if (socket !== target || !autoEnglish || savedLanguage(address) in languages) return
         synchronized(voiceLanguageLock) {
-            if (englishVoiceRequestSocket === activeSocket) return
-            englishVoiceRequestSocket = activeSocket
+            if (englishVoiceRequestSocket === target) return
+            englishVoiceRequestSocket = target
         }
-        if (!autoEnglish || savedLanguage(_state.value.address) in languages) return
         scope.launch {
-            val sent = if (socket === activeSocket && _state.value.link == Link.CONNECTED) {
-                send(HuaweiPacket.write(Cmd.LANGUAGE_WRITE, 1 to locale, 2 to 1))
-            } else false
+            val sent = writeLock.withLock {
+                writeVoiceLanguage(target, address, locale,
+                    allowed = { autoEnglish && savedLanguage(address) !in languages },
+                    onSent = {},
+                )
+            }
             if (!sent) synchronized(voiceLanguageLock) {
-                if (englishVoiceRequestSocket === activeSocket) englishVoiceRequestSocket = null
+                if (englishVoiceRequestSocket === target) englishVoiceRequestSocket = null
             }
             if (sent) log("Requested English voice prompts")
         }
     }
 
-    fun setLanguage(locale: String) = write(HuaweiPacket.write(Cmd.LANGUAGE_WRITE, 1 to locale, 2 to 1))
+    suspend fun setLanguage(address: String, locale: String): Boolean {
+        val target = socket ?: return false
+        if (!isVoiceLanguageTarget(target, address, locale)) return false
+        return withContext(Dispatchers.IO) {
+            writeLock.withLock {
+                writeVoiceLanguage(target, address, locale, onSent = { saveLanguage(address, locale) })
+            }
+        }
+    }
+
+    private fun isVoiceLanguageTarget(target: BluetoothSocket, address: String, locale: String): Boolean {
+        val current = _state.value
+        return socket === target && current.link == Link.CONNECTED &&
+            current.address == address && locale in current.languages.orEmpty()
+    }
+
+    private suspend fun writeVoiceLanguage(
+        target: BluetoothSocket, address: String, locale: String,
+        allowed: () -> Boolean = { true }, onSent: () -> Unit,
+    ): Boolean = sendAndSaveVoiceLanguage(
+        stillCurrent = { isVoiceLanguageTarget(target, address, locale) && allowed() },
+        send = {
+            val packet = HuaweiPacket.write(Cmd.LANGUAGE_WRITE, 1 to locale, 2 to 1)
+            writeToSocket(target, packet.toBytes(), packet.toString())
+        },
+        save = onSent,
+    )
 
     fun setDualEnabled(on: Boolean) {
         _state.update { it.copy(dualEnabled = on) }

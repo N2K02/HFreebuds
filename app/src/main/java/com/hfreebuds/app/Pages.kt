@@ -645,6 +645,11 @@ fun LanguagePage(onBack: () -> Unit) {
     var saved by remember(s.address) { mutableStateOf(Earbuds.savedLanguage(s.address)) }
     var autoEnglish by remember { mutableStateOf(Earbuds.autoEnglish) }
     val current = saved?.takeIf { it in languages }
+    val address = s.address
+    val scope = rememberCoroutineScope()
+    var pending by remember(address) { mutableStateOf(false) }
+    var failed by remember(address) { mutableStateOf(false) }
+    val connected = address != null && s.link == Link.CONNECTED
     PageScaffold("Voice prompts language", onBack) {
         item {
             SwitchItem(0, 1, "Set English when connecting", "Applies from the next connection, unless you picked a language below", autoEnglish) {
@@ -655,14 +660,24 @@ fun LanguagePage(onBack: () -> Unit) {
         if (languages.isEmpty()) item { Panel { Text("These earbuds didn't report any languages.") } }
         languages.forEachIndexed { i, l ->
             item {
-                RadioItem(i, languages.size, l, null, current == l) {
-                    saved = l
-                    Earbuds.saveLanguage(s.address, l)
-                    Earbuds.setLanguage(l)
+                RadioItem(i, languages.size, l, null, current == l, enabled = connected && !pending) {
+                    if (address != null && !pending) {
+                        pending = true
+                        failed = false
+                        scope.launch {
+                            try {
+                                if (Earbuds.setLanguage(address, l)) saved = l else failed = true
+                            } finally {
+                                pending = false
+                            }
+                        }
+                    }
                 }
             }
         }
-        item { Note("The earbuds don't report which language is active, so nothing is selected until you choose one here.", Modifier.padding(horizontal = 12.dp)) }
+        if (!connected && languages.isNotEmpty()) item { Panel { Text("Reconnect your earbuds to change the language.") } }
+        if (failed) item { Panel { Text("Couldn’t send the language change. Reconnect and try again.") } }
+        item { Note("The earbuds do not report their active language. The selection shows the last change sent from this app.", Modifier.padding(horizontal = 12.dp)) }
     }
 }
 

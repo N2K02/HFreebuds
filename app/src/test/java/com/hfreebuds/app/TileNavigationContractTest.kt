@@ -61,7 +61,7 @@ class TileNavigationContractTest {
         assertTrue(earbuds.contains("scope.coroutineContext.cancelChildren()"))
         assertTrue(earbuds.contains("connectingSocket?.close()"))
         assertTrue(earbuds.contains("if (!currentCoroutineContext().isActive)"))
-        assertTrue(earbuds.contains("waiting.values.forEach { it.cancel() }"))
+        assertTrue(earbuds.contains("waiting.cancelAll()"))
     }
 
 }

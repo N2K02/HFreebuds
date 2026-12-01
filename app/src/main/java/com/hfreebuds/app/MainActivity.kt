@@ -117,6 +117,6 @@ class MainActivity : ComponentActivity() {
     private fun connectSaved() {
         if (!hasPermission.value || !Earbuds.screenOpen) return
         val address = prefs.getString("address", null) ?: return
-        if (!Earbuds.isConnected) Earbuds.connect(address)
+        Earbuds.connect(address)
     }
 }

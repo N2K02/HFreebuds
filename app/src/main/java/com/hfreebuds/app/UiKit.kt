@@ -233,8 +233,11 @@ fun SwitchItem(index: Int, count: Int, title: String, subtitle: String?, checked
 }
 
 @Composable
-fun RadioItem(index: Int, count: Int, title: String, subtitle: String?, selected: Boolean, onSelect: () -> Unit) {
-    Segment(index, count, onClick = onSelect, role = Role.RadioButton) {
+fun RadioItem(
+    index: Int, count: Int, title: String, subtitle: String?, selected: Boolean,
+    enabled: Boolean = true, onSelect: () -> Unit,
+) {
+    Segment(index, count, onClick = onSelect, role = Role.RadioButton, enabled = enabled) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
@@ -243,7 +246,7 @@ fun RadioItem(index: Int, count: Int, title: String, subtitle: String?, selected
                 Text(title, style = MaterialTheme.typography.bodyLarge)
                 subtitle?.let { Note(it) }
             }
-            RadioButton(selected = selected, onClick = null)
+            RadioButton(selected = selected, onClick = null, enabled = enabled)
         }
     }
 }

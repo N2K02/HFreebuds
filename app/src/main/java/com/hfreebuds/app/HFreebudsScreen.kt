@@ -154,6 +154,7 @@ fun HFreebudsScreen(
     var picking by remember { mutableStateOf(false) }
     var subpageFromSettings by rememberSaveable { mutableStateOf(false) }
     val back: () -> Unit = {
+        if (page == Page.FIND || page == Page.SETTINGS || page == Page.PHONE) FindTone.stop()
         val parent = if (page != Page.SETTINGS && subpageFromSettings) Page.SETTINGS else Page.HOME
         page = parent
         if (parent == Page.HOME) subpageFromSettings = false

@@ -7,19 +7,25 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import java.io.IOException
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -32,66 +38,148 @@ object FindTone {
     enum class Side { LEFT, RIGHT, BOTH }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lock = Any()
+    private val ownership = ToneOwnership()
     private var job: Job? = null
     private val _playing = MutableStateFlow<Side?>(null)
     val playing: StateFlow<Side?> = _playing
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
 
-    /** Plays until [stop] or [seconds] pass. [rising]: starts quiet and gets louder (finding). */
+    private fun owns(token: Long): Boolean = synchronized(lock) { ownership.owns(token) }
+
+    val routeVerificationAvailable get() = supportsVerifiedAudioRoute(Build.VERSION.SDK_INT)
+
+    private fun matches(device: AudioDeviceInfo?, address: String): Boolean {
+        if (device == null || Build.VERSION.SDK_INT < 28) return false
+        val bluetooth = device.type in listOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
+        )
+        return isSelectedAudioRoute(address, device.address, bluetooth)
+    }
+
+    /** Play only after the selected pair is verified as the track's actual media route. */
     fun play(context: Context, side: Side, seconds: Int = 60, rising: Boolean = true) {
-        stop()
-        val am = context.getSystemService(AudioManager::class.java)
-        _playing.value = side
-        job = scope.launch {
-            val rate = 44100
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build(),
-                )
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .setBufferSizeInBytes(rate) // 0.25 s stereo 16-bit
-                .build()
-            // Media volume up for finding (put back afterwards).
-            val oldVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            if (rising) am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 3 / 4, 0)
-            try {
-                track.play()
-                val chunk = ShortArray(rate / 5 * 2) // 200 ms stereo
-                var t = 0L
-                val end = System.currentTimeMillis() + seconds * 1000L
-                while (isActive && System.currentTimeMillis() < end) {
-                    val elapsed = 1f - (end - System.currentTimeMillis()) / (seconds * 1000f)
-                    val gain = if (rising) (0.25f + elapsed * 3f).coerceAtMost(1f) else 0.6f
-                    for (i in 0 until chunk.size / 2) {
-                        // Chirp: 2.4 kHz → 3.4 kHz each 200 ms, then a short gap (easy to hear and locate).
-                        val pos = (t % (rate / 5)).toDouble() / (rate / 5)
-                        val on = pos < 0.7
-                        val f = 2400 + 1000 * pos
-                        val zero: Short = 0
-                        val s: Short = if (on) (sin(2 * PI * f * t / rate) * 32767 * gain).toInt().toShort() else zero
-                        chunk[i * 2] = if (side != Side.RIGHT) s else zero
-                        chunk[i * 2 + 1] = if (side != Side.LEFT) s else zero
-                        t++
-                    }
-                    track.write(chunk, 0, chunk.size)
-                }
-            } finally {
-                runCatching { track.stop() }
-                track.release()
-                if (rising) am.setStreamVolume(AudioManager.STREAM_MUSIC, oldVol, 0)
-                _playing.value = null
+        val active = Earbuds.state.value
+        val address = active.address?.takeIf { active.link == Link.CONNECTED }
+        synchronized(lock) {
+            job?.cancel()
+            job = null
+            val token = ownership.replace()
+            _playing.value = null
+            _error.value = null
+            if (!routeVerificationAvailable) {
+                _error.value = TONE_UNAVAILABLE_MESSAGE
+                return
             }
+            if (address == null) {
+                _error.value = "Connect your earbuds first."
+                return
+            }
+            _playing.value = side
+            job = scope.launch(start = CoroutineStart.LAZY) {
+                var track: AudioTrack? = null
+                try {
+                    val manager = context.getSystemService(AudioManager::class.java)
+                    val preferred = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                        .firstOrNull { matches(it, address) }
+                    val rate = 44_100
+                    val format = AudioFormat.Builder().setSampleRate(rate)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
+                    val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO,
+                        AudioFormat.ENCODING_PCM_16BIT)
+                    val output = AudioTrack.Builder()
+                        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                        .setAudioFormat(format).setTransferMode(AudioTrack.MODE_STREAM)
+                        .setBufferSizeInBytes(maxOf(minimum, rate / 10 * 4)).build()
+                    track = output
+                    if (preferred != null) output.setPreferredDevice(preferred)
+                    if (!owns(token)) return@launch
+                    output.play()
+                    val silence = ShortArray(rate / 100 * 2)
+                    val routeDeadline = SystemClock.elapsedRealtime() + 900
+                    fun rightRoute(): Boolean {
+                        val current = Earbuds.state.value
+                        return current.link == Link.CONNECTED && current.address == address &&
+                            matches(output.routedDevice, address)
+                    }
+                    // Some Android routes are not reported until the track receives PCM.
+                    // Prime with silence only. Never use the speaker as a fallback.
+                    while (toneStep(isActive && owns(token), rightRoute(),
+                            SystemClock.elapsedRealtime() < routeDeadline) == ToneStep.PRIME_SILENTLY
+                    ) {
+                        if (output.write(silence, 0, silence.size, AudioTrack.WRITE_NON_BLOCKING) < 0) break
+                        delay(15)
+                    }
+                    if (!isActive || !owns(token)) return@launch
+                    if (!rightRoute()) {
+                        synchronized(lock) {
+                            if (ownership.owns(token)) _error.value = "Select these earbuds as your media output and try again."
+                        }
+                        return@launch
+                    }
+                    val chunk = ShortArray(rate / 100 * 2) // 10 ms stereo
+                    val started = SystemClock.elapsedRealtime()
+                    val duration = seconds.coerceAtLeast(1) * 1000L
+                    var sample = 0L
+                    var offset = chunk.size
+                    while (isActive && owns(token) && SystemClock.elapsedRealtime() - started < duration) {
+                        if (toneStep(isActive && owns(token), rightRoute(), false) != ToneStep.PLAY) {
+                            synchronized(lock) {
+                                if (ownership.owns(token)) _error.value = "Media output changed. Sound stopped."
+                            }
+                            break
+                        }
+                        if (offset >= chunk.size) {
+                            val elapsed = (SystemClock.elapsedRealtime() - started).toFloat() / duration
+                            val gain = if (rising) (0.10f + elapsed * 3f).coerceAtMost(0.85f) else 0.35f
+                            for (i in 0 until chunk.size / 2) {
+                                val pos = (sample % (rate / 5)).toDouble() / (rate / 5)
+                                val f = 2400 + 1000 * pos
+                                val value = if (pos < 0.7) (sin(2 * PI * f * sample / rate) * 32767 * gain).toInt().toShort() else 0.toShort()
+                                chunk[i * 2] = if (side != Side.RIGHT) value else 0.toShort()
+                                chunk[i * 2 + 1] = if (side != Side.LEFT) value else 0.toShort()
+                                sample++
+                            }
+                            offset = 0
+                        }
+                        val written = output.write(chunk, offset, chunk.size - offset, AudioTrack.WRITE_NON_BLOCKING)
+                        if (written < 0) throw IOException("AudioTrack write: $written")
+                        offset += written
+                        if (written == 0) delay(5)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    synchronized(lock) {
+                        if (ownership.owns(token)) _error.value = "Couldn’t play the sound."
+                    }
+                } finally {
+                    // Pause and flush before release so queued chirps are not drained on Stop.
+                    track?.let {
+                        runCatching { it.pause() }
+                        runCatching { it.flush() }
+                        runCatching { it.release() }
+                    }
+                    synchronized(lock) {
+                        if (ownership.owns(token)) {
+                            job = null
+                            _playing.value = null
+                        }
+                    }
+                }
+            }.also { it.start() }
         }
     }
 
-    fun stop() {
+    fun stop() = synchronized(lock) {
+        ownership.invalidate()
         job?.cancel()
         job = null
         _playing.value = null
+        _error.value = null
     }
 }
 

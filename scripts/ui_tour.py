@@ -26,7 +26,13 @@ def nodes():
         adb("shell", "uiautomator", "dump", "/sdcard/tour.xml", check=False)
         raw = adb("exec-out", "cat", "/sdcard/tour.xml", check=False)
         try:
-            return list(ET.fromstring(raw[raw.index("<?xml"):]).iter("node"))
+            found = list(ET.fromstring(raw[raw.index("<?xml"):]).iter("node"))
+            # A slow emulator can stall its own launcher. The app under test gets no such pass.
+            stalled = ("Pixel Launcher isn't", "System UI isn't", "Process system isn't")
+            if any(n.get("text", "").startswith(stalled) for n in found):
+                tap(next(n for n in found if n.get("text") == "Wait"))
+                continue
+            return found
         except (ValueError, ET.ParseError):
             time.sleep(1)
     return []
@@ -54,6 +60,13 @@ def tap(node):
     time.sleep(1)
 
 
+def scroll():
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    x = str(width // 2)
+    adb("shell", "input", "swipe", x, str(height * 2 // 3), x, str(height * 3 // 8), "300")
+    time.sleep(1)
+
+
 def main():
     package, steps = sys.argv[1], pathlib.Path(sys.argv[2]).read_text().splitlines()
     out = pathlib.Path("ui-tour")
@@ -75,7 +88,13 @@ def main():
         action, _, value = line.partition(" ")
         print(line, flush=True)
         if action in ("tap", "expect"):
-            node = wait_for(value)
+            node = wait_for(value, 5)
+            for _ in range(5):
+                if node is not None:
+                    break
+                # It may be further down the page.
+                scroll()
+                node = find(value)
             if node is None:
                 fail(f"'{value}' not found")
             if action == "tap":
@@ -102,6 +121,7 @@ def main():
             time.sleep(float(value))
         elif action == "shot":
             shot(value)
+            print("  shows:", " | ".join(t for n in nodes() if (t := n.get("text") or n.get("content-desc"))), flush=True)
         else:
             raise SystemExit(f"Unknown step: {line}")
         if action != "shell" and not adb("shell", "pidof", package, check=False).strip():

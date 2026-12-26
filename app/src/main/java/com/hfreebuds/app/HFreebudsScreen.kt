@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -289,6 +290,7 @@ private fun HomePage(
                 // ---- SOUND
                 if (s.ancMode != null || s.eqPreset != null || s.profile?.anc == true || s.profile?.eqPresets?.isNotEmpty() == true) item { GroupLabel("Sound") }
                 if (s.ancMode != null || s.profile?.anc == true) item { NoiseCard(s, enabled = connected) }
+                if (connected && s.ancMode != null) item { SmartNoiseOffer(s) }
                 if (s.eqPreset != null || s.profile?.eqPresets?.isNotEmpty() == true) {
                     val label = if (connected) s.profile?.eqPresets?.firstOrNull { it.value == s.eqPreset }?.label else null
                     item { NavRow(0, 1, "Sound effects", label, icon = Icons.Rounded.GraphicEq, enabled = connected) { if (Earbuds.isConnected) open(Page.SOUND) } }
@@ -447,8 +449,19 @@ private fun ConnectedCard(s: EarbudsState) {
 
 @Composable
 private fun CompactBattery(label: String, level: Int?, charging: Boolean, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(level?.let { "$it%" } ?: "—", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+    val color = if (batteryIsLow(level, charging)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Column(
+        modifier, horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                progress = { (level ?: 0) / 100f }, modifier = Modifier.size(48.dp),
+                color = color, strokeWidth = 4.dp,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+            Text(level?.let { "$it%" } ?: "—", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             if (charging) Icon(Icons.Rounded.Bolt, contentDescription = "Charging", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -457,6 +470,25 @@ private fun CompactBattery(label: String, level: Int?, charging: Boolean, modifi
 }
 
 // ============================================================ noise control
+
+/** Offered once the habit is clear. Nothing changes by itself until the person says yes. */
+@Composable
+private fun SmartNoiseOffer(s: EarbudsState) {
+    val context = LocalContext.current
+    var answered by remember { mutableStateOf(SmartNoise.enabled(context) || SmartNoise.declined(context)) }
+    val address = s.address ?: return
+    val usual = remember(address, s.ancMode) { SmartNoise.expected(context, address) }
+    if (answered || usual == null) return
+    val name = when (usual) { 0 -> "Off"; 1 -> "Noise canceling"; else -> "Awareness" }
+    Panel {
+        Text("Smart noise control", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text("You usually pick $name around this time. Set it by itself when your earbuds connect?")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { SmartNoise.setEnabled(context, true); answered = true }) { Text("Turn on") }
+            FilledTonalButton(onClick = { SmartNoise.setEnabled(context, false); answered = true }) { Text("No thanks") }
+        }
+    }
+}
 
 private val modeBlurbs = mapOf(
     "Dynamic" to "Automatically adjust noise canceling based on your surroundings.",

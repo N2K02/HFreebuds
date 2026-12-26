@@ -116,7 +116,8 @@ fun GesturesPage(onBack: () -> Unit) {
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var dialog by remember { mutableStateOf<DialogSpec?>(null) }
-    val current = tabs.getOrNull(tab.coerceAtMost((tabs.size - 1).coerceAtLeast(0)))
+    val shown = tab.coerceAtMost((tabs.size - 1).coerceAtLeast(0))
+    val current = tabs.getOrNull(shown)
 
     fun tapOptions(available: List<Int>?): List<Option> {
         val base = Options.tap
@@ -136,7 +137,7 @@ fun GesturesPage(onBack: () -> Unit) {
             Column {
                 Row(Modifier.fillMaxWidth()) {
                     tabs.forEachIndexed { i, name ->
-                        val selected = tab == i
+                        val selected = shown == i
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -432,6 +433,22 @@ internal fun EarbudSettingsPage(
                 NavRow(0, 1, "Connected devices", null, "Preferred device, connect, disconnect, forget") { openDual() }
             }
             item { Untested(s, "dual") }
+        }
+        if (s.profile?.anc == true) {
+            item { GroupLabel("Noise control") }
+            item {
+                var smart by remember { mutableStateOf(SmartNoise.enabled(context)) }
+                SwitchItem(0, 1, "Smart noise control", null, smart) {
+                    smart = it
+                    SmartNoise.setEnabled(context, it)
+                }
+            }
+            item {
+                Note(
+                    "Learns which mode you pick at different times of the day and sets it when your earbuds connect, even with the app closed. It needs about three days that agree. What it learns stays on this phone.",
+                    Modifier.padding(horizontal = 12.dp),
+                )
+            }
         }
         if (s.hdAudio != null) {
             item { GroupLabel("Sound quality / HD audio") }

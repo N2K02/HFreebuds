@@ -56,3 +56,39 @@ internal class SessionReplies<S : Any, R : Any> {
         pending.clear()
     }
 }
+
+/** The serial service comes up a moment after the Bluetooth link, sometimes a few seconds. */
+internal val RECONNECT_DELAYS_MS = listOf(1_500L, 3_000L, 6_000L)
+
+/** Retries only a failed attempt: a connected pair, a disconnect or a new choice ends it. */
+internal suspend fun reconnectWithRetries(
+    delays: List<Long> = RECONNECT_DELAYS_MS,
+    wait: suspend (Long) -> Unit, connect: () -> Unit, result: suspend () -> Link,
+): Link? {
+    var last: Link? = null
+    for (pause in delays) {
+        wait(pause)
+        connect()
+        last = result()
+        if (last != Link.FAILED) return last
+    }
+    return last
+}
+
+/**
+ * Android freezes a background app about ten seconds after its last tile closes, and a frozen
+ * app cannot close its Bluetooth link. Letting go sooner keeps the earbuds free for other apps.
+ */
+internal const val TILE_RELEASE_MS = 6_000L
+
+/** A tile may close only the link it used, or the attempt it started, and never under the open app. */
+internal fun mayReleaseTileLink(
+    screenOpen: Boolean, used: Any?, current: Any?, stillConnecting: Boolean,
+): Boolean = !screenOpen && (stillConnecting || current != null && (used == null || used === current))
+
+/** What stops a tile before it touches Bluetooth, in words that fit under its name. */
+internal fun tileBlocker(hasPermission: Boolean, address: String?): String? = when {
+    !hasPermission -> "Allow Nearby devices"
+    address == null -> "Choose earbuds first"
+    else -> null
+}

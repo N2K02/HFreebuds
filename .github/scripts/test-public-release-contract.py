@@ -30,6 +30,32 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertIn('github.event_name', build.split('concurrency:', 1)[1].split('env:', 1)[0])
         self.assertIn('BUILD_COMMIT: ${{ github.sha }}', build)
 
+    def test_dependabot_uses_read_only_validation_without_release_signing(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        condition = re.search(r'(?m)^  build:\n    if: (.+)$', build).group(1)
+        self.assertIn("(github.event_name != 'pull_request' || (github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'))", condition)
+        validation = (ROOT / '.github/workflows/validate-pr.yml').read_text()
+        self.assertIn('pull_request:', validation)
+        self.assertIn('contents: read', validation)
+        self.assertIn('testDebugUnitTest assembleDebug', validation)
+        self.assertNotIn('SIGNING_PASSPHRASE', validation)
+        self.assertNotIn('contents: write', validation)
+
+    def test_every_maintainer_pr_publishes_its_experimental_apk(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        self.assertIn(
+            "Publish signed experimental APK to source PR release\n"
+            "        if: github.event_name == 'pull_request'\n",
+            build,
+        )
+        self.assertNotIn('github.head_ref !=', build)
+
+    def test_the_minified_release_is_started_before_anything_is_published(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        self.assertIn('script: bash scripts/verify_release_startup.sh', build)
+        self.assertLess(build.index('scripts/verify_release_startup.sh'), build.index('Publish '))
+        self.assertIn('ui_tour.py', (ROOT / 'scripts/verify_release_startup.sh').read_text())
+
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
         publishers = [t for t in workflows if '--notes-file release-notes.md' in t or 'body_path: release-notes.md' in t]

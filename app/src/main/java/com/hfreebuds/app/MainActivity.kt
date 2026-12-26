@@ -9,20 +9,27 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private val hasPermission = mutableStateOf(false)
     private val prefs by lazy { getSharedPreferences("hfreebuds", Context.MODE_PRIVATE) }
 
-    private val handler = Handler(Looper.getMainLooper())
+    private val reconnectScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var reconnectJob: Job? = null
     private var watching = false
 
     /** Reconnects by itself when the saved earbuds come back (e.g. taken out of the case). */
@@ -35,9 +42,14 @@ class MainActivity : ComponentActivity() {
                 intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
             } ?: return
             if (device.address != prefs.getString("address", null)) return
-            // The earbuds' serial service needs a moment after the Bluetooth link comes up.
-            handler.removeCallbacksAndMessages(null)
-            handler.postDelayed({ connectSaved() }, 1500)
+            reconnectJob?.cancel()
+            reconnectJob = reconnectScope.launch {
+                reconnectWithRetries(
+                    wait = { delay(it) },
+                    connect = { connectSaved() },
+                    result = { Earbuds.state.first { it.link != Link.CONNECTING }.link },
+                )
+            }
         }
     }
 
@@ -81,7 +93,9 @@ class MainActivity : ComponentActivity() {
         if (watching || !hasBluetoothPermission()) return
         val filter = IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED)
         if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(aclReceiver, filter, RECEIVER_NOT_EXPORTED)
+            // The Bluetooth process sends this one, not the system server, so a
+            // non-exported receiver never hears it. Only the system may send it.
+            registerReceiver(aclReceiver, filter, RECEIVER_EXPORTED)
         } else {
             registerReceiver(aclReceiver, filter)
         }
@@ -104,7 +118,7 @@ class MainActivity : ComponentActivity() {
             unregisterReceiver(aclReceiver)
             watching = false
         }
-        handler.removeCallbacksAndMessages(null)
+        reconnectJob?.cancel()
         // The earbuds keep their settings; the link is only needed while the app is open.
         if (!isChangingConfigurations) {
             Earbuds.screenOpen = false
@@ -112,6 +126,11 @@ class MainActivity : ComponentActivity() {
             Earbuds.disconnect()
         }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        reconnectScope.cancel()
+        super.onDestroy()
     }
 
     private fun connectSaved() {

@@ -25,6 +25,7 @@ Laid out like the official app, in Material 3 Expressive: a home screen with **S
 | **Find my earbuds** | A loud chirp on the left, right or both earbuds, getting louder |
 | **Audio test** | Play a short test sound for the left or right earbud from Earbud settings |
 | **About** | Model, firmware, hardware version, serial numbers (each earbud) |
+| **Smart noise control** | Optional. Learns on the phone which noise mode you pick at different times of the day, then sets it when the earbuds connect, even with the app closed |
 | **Quick Settings tiles** | "Noise control": tap to cycle Off → Noise cancelling (→ Awareness) without opening the app. "Earbuds battery": the last left / right / case reading; tap to check again |
 | **Reconnects by itself** | While the app is open, it reconnects as soon as your earbuds come back (e.g. out of the case) |
 | **Connection log** | The packets sent and received, with a copy button, to troubleshoot a setting |

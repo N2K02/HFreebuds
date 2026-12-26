@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -369,6 +370,7 @@ object Earbuds {
         read(target, Cmd.DEVICE_INFO, *(0..31).toList().toIntArray())
         read(target, Cmd.BATTERY_READ, 1, 2, 3)
         if (p.anc) read(target, Cmd.ANC_READ, 1, 2)
+        applySmartNoise(target)
         if (p.autoPause) read(target, Cmd.AUTO_PAUSE_READ, 1)
         if (p.quality) read(target, Cmd.QUALITY_READ, 1)
         if (p.lowLatency) read(target, Cmd.LOW_LATENCY, 2)
@@ -382,6 +384,26 @@ object Earbuds {
         if (p.swipe) read(target, Cmd.SWIPE_READ, 1, 2)
         if (p.language) read(target, Cmd.LANGUAGE_READ, 1, 2)
         if (p.dualConnect) refreshDual(target)
+    }
+
+    // ---------------------------------------------------------------- smart noise control
+
+    /** Set when the earbuds have just connected; cleared once their usual mode is settled. */
+    private val smartNoiseDue = MutableStateFlow<String?>(null)
+
+    fun expectSmartNoise(address: String) { smartNoiseDue.value = address }
+    fun cancelSmartNoise() { smartNoiseDue.value = null }
+    suspend fun awaitSmartNoise() { smartNoiseDue.first { it == null } }
+
+    private suspend fun applySmartNoise(target: BluetoothSocket) {
+        val address = smartNoiseDue.value ?: return
+        if (sessionTarget(address) !== target) return
+        val s = _state.value
+        smartNoiseChange(SmartNoise.expected(app, address), s.ancMode, s.profile?.awareness == true)?.let { mode ->
+            log("Smart noise control: mode $mode")
+            if (send(target, ancPacket(mode, null))) read(target, Cmd.ANC_READ, 1, 2)
+        }
+        cancelSmartNoise()
     }
 
     fun refreshBattery(expectedAddress: String? = null) {
@@ -515,13 +537,19 @@ object Earbuds {
     /** [mode] 0 off, 1 noise cancelling, 2 awareness. [level] null = the earbuds' default. */
     fun setAnc(mode: Int, level: Int? = null, expectedAddress: String? = null) {
         val target = sessionTarget(expectedAddress) ?: return
+        // Only the person's own picks come through here, from the app or the tile.
+        _state.value.address?.let { SmartNoise.learn(app, it, mode) }
+        _state.update { if (sessionTarget() === target) it.copy(ancMode = mode, ancLevel = if (mode == 0) it.ancLevel else level ?: it.ancLevel) else it }
+        write(ancPacket(mode, level), target) { read(it, Cmd.ANC_READ, 1, 2) }
+    }
+
+    private fun ancPacket(mode: Int, level: Int?): HuaweiPacket {
         val second = when {
             mode == 0 -> 0x00
             level != null -> level
             else -> 0xFF
         }
-        _state.update { if (sessionTarget() === target) it.copy(ancMode = mode, ancLevel = if (mode == 0) it.ancLevel else level ?: it.ancLevel) else it }
-        write(HuaweiPacket.write(Cmd.ANC_WRITE, 1 to byteArrayOf(mode.toByte(), second.toByte())), target) { read(it, Cmd.ANC_READ, 1, 2) }
+        return HuaweiPacket.write(Cmd.ANC_WRITE, 1 to byteArrayOf(mode.toByte(), second.toByte()))
     }
 
     fun setAutoPause(on: Boolean) {

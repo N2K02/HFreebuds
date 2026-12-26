@@ -290,6 +290,7 @@ private fun HomePage(
                 // ---- SOUND
                 if (s.ancMode != null || s.eqPreset != null || s.profile?.anc == true || s.profile?.eqPresets?.isNotEmpty() == true) item { GroupLabel("Sound") }
                 if (s.ancMode != null || s.profile?.anc == true) item { NoiseCard(s, enabled = connected) }
+                if (connected && s.ancMode != null) item { SmartNoiseOffer(s) }
                 if (s.eqPreset != null || s.profile?.eqPresets?.isNotEmpty() == true) {
                     val label = if (connected) s.profile?.eqPresets?.firstOrNull { it.value == s.eqPreset }?.label else null
                     item { NavRow(0, 1, "Sound effects", label, icon = Icons.Rounded.GraphicEq, enabled = connected) { if (Earbuds.isConnected) open(Page.SOUND) } }
@@ -469,6 +470,25 @@ private fun CompactBattery(label: String, level: Int?, charging: Boolean, modifi
 }
 
 // ============================================================ noise control
+
+/** Offered once the habit is clear. Nothing changes by itself until the person says yes. */
+@Composable
+private fun SmartNoiseOffer(s: EarbudsState) {
+    val context = LocalContext.current
+    var answered by remember { mutableStateOf(SmartNoise.enabled(context) || SmartNoise.declined(context)) }
+    val address = s.address ?: return
+    val usual = remember(address, s.ancMode) { SmartNoise.expected(context, address) }
+    if (answered || usual == null) return
+    val name = when (usual) { 0 -> "Off"; 1 -> "Noise canceling"; else -> "Awareness" }
+    Panel {
+        Text("Smart noise control", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text("You usually pick $name around this time. Set it by itself when your earbuds connect?")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { SmartNoise.setEnabled(context, true); answered = true }) { Text("Turn on") }
+            FilledTonalButton(onClick = { SmartNoise.setEnabled(context, false); answered = true }) { Text("No thanks") }
+        }
+    }
+}
 
 private val modeBlurbs = mapOf(
     "Dynamic" to "Automatically adjust noise canceling based on your surroundings.",

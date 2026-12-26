@@ -27,6 +27,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Smart noise control: only Android's Bluetooth process can send this broadcast -->
+        <receiver
+            android:name=".EarbudsConnectedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Quick Settings tile: switch noise control -->
         <service
             android:name=".NoiseTileService"

@@ -434,6 +434,22 @@ internal fun EarbudSettingsPage(
             }
             item { Untested(s, "dual") }
         }
+        if (s.profile?.anc == true) {
+            item { GroupLabel("Noise control") }
+            item {
+                var smart by remember { mutableStateOf(SmartNoise.enabled(context)) }
+                SwitchItem(0, 1, "Smart noise control", null, smart) {
+                    smart = it
+                    SmartNoise.setEnabled(context, it)
+                }
+            }
+            item {
+                Note(
+                    "Learns which mode you pick at different times of the day and sets it when your earbuds connect, even with the app closed. It needs about three days that agree. What it learns stays on this phone.",
+                    Modifier.padding(horizontal = 12.dp),
+                )
+            }
+        }
         if (s.hdAudio != null) {
             item { GroupLabel("Sound quality / HD audio") }
             item {

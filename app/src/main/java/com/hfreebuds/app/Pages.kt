@@ -116,7 +116,8 @@ fun GesturesPage(onBack: () -> Unit) {
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var dialog by remember { mutableStateOf<DialogSpec?>(null) }
-    val current = tabs.getOrNull(tab.coerceAtMost((tabs.size - 1).coerceAtLeast(0)))
+    val shown = tab.coerceAtMost((tabs.size - 1).coerceAtLeast(0))
+    val current = tabs.getOrNull(shown)
 
     fun tapOptions(available: List<Int>?): List<Option> {
         val base = Options.tap
@@ -136,7 +137,7 @@ fun GesturesPage(onBack: () -> Unit) {
             Column {
                 Row(Modifier.fillMaxWidth()) {
                     tabs.forEachIndexed { i, name ->
-                        val selected = tab == i
+                        val selected = shown == i
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier

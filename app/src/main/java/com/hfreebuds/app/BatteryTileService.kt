@@ -23,7 +23,6 @@ import java.util.Date
 class BatteryTileService : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watchJob: Job? = null
-    private var releaseJob: Job? = null
 
     override fun onStartListening() {
         super.onStartListening()
@@ -49,11 +48,14 @@ class BatteryTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return
-        val address = selectedAddress() ?: return
+        val allowed = checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        val address = selectedAddress()
+        tileBlocker(allowed, address)?.let { render(it); return }
+        address ?: return
         Earbuds.init(this)
+        Earbuds.holdForTile()
         qsTile?.apply { subtitle = "Checking…"; updateTile() }
-        scope.launch {
+        scope.launch { try {
             val before = BatteryCache.load(this@BatteryTileService, address)?.second ?: 0L
             val initial = Earbuds.state.value
             if (initial.link == Link.CONNECTED && initial.address == address) Earbuds.refreshBattery(address)
@@ -74,18 +76,10 @@ class BatteryTileService : TileService() {
                 val cached = BatteryCache.load(this@BatteryTileService, address)
                 render(if (!fresh && cached == null) "Not connected" else null)
             } else render()
-            releaseLater(address)
-        }
-    }
-
-    /** Lets go of the earbuds after a while unless the app is open. */
-    private fun releaseLater(address: String) {
-        val release = Earbuds.idleRelease(address) ?: return
-        releaseJob?.cancel()
-        releaseJob = scope.launch {
-            delay(20_000)
-            release()
-        }
+        } finally {
+            // Also when the panel closes and Android destroys the tile mid-check.
+            Earbuds.releaseAfterTile(address)
+        } }
     }
 
     private fun render(note: String? = null) {

@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -447,8 +448,19 @@ private fun ConnectedCard(s: EarbudsState) {
 
 @Composable
 private fun CompactBattery(label: String, level: Int?, charging: Boolean, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(level?.let { "$it%" } ?: "—", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+    val color = if (batteryIsLow(level, charging)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Column(
+        modifier, horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                progress = { (level ?: 0) / 100f }, modifier = Modifier.size(48.dp),
+                color = color, strokeWidth = 4.dp,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+            Text(level?.let { "$it%" } ?: "—", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             if (charging) Icon(Icons.Rounded.Bolt, contentDescription = "Charging", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

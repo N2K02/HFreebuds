@@ -98,6 +98,7 @@ object Earbuds {
     @Volatile private var connectingSocket: BluetoothSocket? = null
     private var readerJob: Job? = null
     private var connectJob: Job? = null
+    private var releaseJob: Job? = null
     private val connectionLock = Any()
     private val connectionAttempt = LatestConnection()
     private val writeLock = Mutex()
@@ -288,12 +289,23 @@ object Earbuds {
             (expectedAddress == null || state.address == expectedAddress) }
     }
 
-    /** Tiles may release only the idle connection they actually used. */
-    fun idleRelease(address: String): (() -> Unit)? {
-        val target = sessionTarget(address) ?: return null
-        return { synchronized(connectionLock) {
-            if (!screenOpen && sessionTarget(address) === target) disconnect()
-        } }
+    /** A tile is about to use the link: don't let an earlier tap close it. */
+    fun holdForTile() { synchronized(connectionLock) { releaseJob?.cancel(); releaseJob = null } }
+
+    /** Lets go of the link a tile used, or the attempt it started, unless the app is open. */
+    fun releaseAfterTile(address: String) {
+        synchronized(connectionLock) {
+            val used = sessionTarget(address)
+            if (used == null && connectionAttempt.pendingAddress != address) return
+            releaseJob?.cancel()
+            releaseJob = scope.launch {
+                delay(TILE_RELEASE_MS)
+                synchronized(connectionLock) {
+                    if (mayReleaseTileLink(screenOpen, used, sessionTarget(address),
+                            connectionAttempt.pendingAddress == address)) disconnect()
+                }
+            }
+        }
     }
 
     private suspend fun sendRaw(target: BluetoothSocket, bytes: ByteArray, label: String): Boolean =
@@ -402,18 +414,7 @@ object Earbuds {
                 val tws = _state.value.profile?.tws != false
                 _state.update { s ->
                     if (s.address != address || socket !== sourceSocket || s.link != Link.CONNECTED) return@update s
-                    val old = s.battery ?: Battery()
-                    s.copy(
-                        battery = old.copy(
-                            global = p.params[1]?.takeIf { it.size == 1 }?.get(0)?.u8() ?: old.global,
-                            left = if (tws && lvl != null && lvl.size >= 3) lvl[0].u8().takeIf { it in 1..100 } else old.left,
-                            right = if (tws && lvl != null && lvl.size >= 3) lvl[1].u8().takeIf { it in 1..100 } else old.right,
-                            case = if (tws && lvl != null && lvl.size >= 3) lvl[2].u8().takeIf { it in 1..100 } else old.case,
-                            leftCharging = chg?.getOrNull(0)?.toInt() == 1,
-                            rightCharging = chg?.getOrNull(1)?.toInt() == 1,
-                            caseCharging = chg?.getOrNull(2)?.toInt() == 1,
-                        ),
-                    )
+                    s.copy(battery = mergeBattery(s.battery, p.params[1], lvl, chg, tws))
                 }
                 // Kept for the Quick Settings battery tile.
                 val current = _state.value

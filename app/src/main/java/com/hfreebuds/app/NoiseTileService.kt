@@ -8,7 +8,6 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -20,8 +19,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * model has it). Connects for a moment if the app isn't open, then lets go again.
  */
 class NoiseTileService : TileService() {
+    // Not cancelled with the tile: closing the panel must not undo the tap. Each tap ends in seconds.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var releaseJob: Job? = null
 
     override fun onStartListening() {
         super.onStartListening()
@@ -30,9 +29,12 @@ class NoiseTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return
-        val address = getSharedPreferences("hfreebuds", Context.MODE_PRIVATE).getString("address", null) ?: return
+        val allowed = checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        val address = getSharedPreferences("hfreebuds", Context.MODE_PRIVATE).getString("address", null)
+        tileBlocker(allowed, address)?.let { qsTile?.apply { subtitle = it; updateTile() }; return }
+        address ?: return
         Earbuds.init(this)
+        Earbuds.holdForTile()
         qsTile?.apply { subtitle = "Connecting…"; state = Tile.STATE_UNAVAILABLE; updateTile() }
         scope.launch {
             val active = Earbuds.state.value
@@ -47,7 +49,7 @@ class NoiseTileService : TileService() {
             }
             if (s == null || s.ancMode == null) {
                 qsTile?.apply { subtitle = "Not connected"; state = Tile.STATE_INACTIVE; updateTile() }
-                releaseLater(address)
+                Earbuds.releaseAfterTile(address)
                 return@launch
             }
             val modes = if (s.profile?.awareness == true) listOf(0, 1, 2) else listOf(0, 1)
@@ -55,17 +57,7 @@ class NoiseTileService : TileService() {
             Earbuds.setAnc(next, expectedAddress = address)
             delay(300)
             render(Earbuds.state.value)
-            releaseLater(address)
-        }
-    }
-
-    /** Lets go of the earbuds after a while unless the app is open. */
-    private fun releaseLater(address: String) {
-        val release = Earbuds.idleRelease(address) ?: return
-        releaseJob?.cancel()
-        releaseJob = scope.launch {
-            delay(20_000)
-            release()
+            Earbuds.releaseAfterTile(address)
         }
     }
 

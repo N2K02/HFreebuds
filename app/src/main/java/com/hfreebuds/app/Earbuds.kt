@@ -6,6 +6,7 @@ import android.util.Log
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
+import android.os.SystemClock
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CoroutineScope
@@ -16,7 +17,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -100,6 +100,8 @@ object Earbuds {
     private var readerJob: Job? = null
     private var connectJob: Job? = null
     private var releaseJob: Job? = null
+    /** From a tile tap until its link is let go. */
+    private var tileHolds = false
     private val connectionLock = Any()
     private val connectionAttempt = LatestConnection()
     private val writeLock = Mutex()
@@ -232,6 +234,7 @@ object Earbuds {
         screenOpen = false
         disconnect()
         scope.coroutineContext.cancelChildren()
+        synchronized(connectionLock) { tileHolds = false }
     }
 
     fun disconnect(): Unit = synchronized(connectionLock) {
@@ -291,17 +294,21 @@ object Earbuds {
     }
 
     /** A tile is about to use the link: don't let an earlier tap close it. */
-    fun holdForTile() { synchronized(connectionLock) { releaseJob?.cancel(); releaseJob = null } }
+    fun holdForTile() { synchronized(connectionLock) { releaseJob?.cancel(); releaseJob = null; tileHolds = true } }
 
     /** Lets go of the link a tile used, or the attempt it started, unless the app is open. */
     fun releaseAfterTile(address: String) {
         synchronized(connectionLock) {
             val used = sessionTarget(address)
-            if (used == null && connectionAttempt.pendingAddress != address) return
+            if (used == null && connectionAttempt.pendingAddress != address) {
+                tileHolds = false
+                return
+            }
             releaseJob?.cancel()
             releaseJob = scope.launch {
                 delay(TILE_RELEASE_MS)
                 synchronized(connectionLock) {
+                    tileHolds = false
                     if (mayReleaseTileLink(screenOpen, used, sessionTarget(address),
                             connectionAttempt.pendingAddress == address)) disconnect()
                 }
@@ -367,9 +374,10 @@ object Earbuds {
 
     private suspend fun refreshAll(target: BluetoothSocket) {
         val p = _state.value.profile ?: return
+        // First, so that a change made on the earbuds while the rest is read can be told apart.
+        if (p.anc) read(target, Cmd.ANC_READ, 1, 2)
         read(target, Cmd.DEVICE_INFO, *(0..31).toList().toIntArray())
         read(target, Cmd.BATTERY_READ, 1, 2, 3)
-        if (p.anc) read(target, Cmd.ANC_READ, 1, 2)
         applySmartNoise(target)
         if (p.autoPause) read(target, Cmd.AUTO_PAUSE_READ, 1)
         if (p.quality) read(target, Cmd.QUALITY_READ, 1)
@@ -388,22 +396,44 @@ object Earbuds {
 
     // ---------------------------------------------------------------- smart noise control
 
-    /** Set when the earbuds have just connected; cleared once their usual mode is settled. */
-    private val smartNoiseDue = MutableStateFlow<String?>(null)
+    private val smartNoise = SmartNoiseTurn(SystemClock::elapsedRealtime)
 
-    fun expectSmartNoise(address: String) { smartNoiseDue.value = address }
-    fun cancelSmartNoise() { smartNoiseDue.value = null }
-    suspend fun awaitSmartNoise() { smartNoiseDue.first { it == null } }
+    /** The earbuds have just connected: their usual mode may be set once. */
+    fun expectSmartNoise(address: String) {
+        val s = _state.value
+        smartNoise.expect(address, s.ancMode.takeIf { s.link == Link.CONNECTED && s.address == address })
+    }
+
+    suspend fun awaitSmartNoise() = smartNoise.awaitEnd()
+
+    /** The person is about to pick a mode, so the automatic one stays away. */
+    fun holdSmartNoise(address: String) = smartNoise.personChose(address)
+
+    /** Ends the automatic turn and closes the link that was opened for it, unless it is in use. */
+    fun releaseAfterSmartNoise(openedHere: Boolean): Unit = synchronized(connectionLock) {
+        smartNoise.end()
+        if (mayCloseAfterSmartNoise(openedHere, screenOpen, tileHolds)) disconnect()
+    }
 
     private suspend fun applySmartNoise(target: BluetoothSocket) {
-        val address = smartNoiseDue.value ?: return
-        if (sessionTarget(address) !== target) return
         val s = _state.value
+        val address = s.address ?: return
+        if (!smartNoise.isOpen(address) || sessionTarget(address) !== target) return
         smartNoiseChange(SmartNoise.expected(app, address), s.ancMode, s.profile?.awareness == true)?.let { mode ->
-            log("Smart noise control: mode $mode")
-            if (send(target, ancPacket(mode, null))) read(target, Cmd.ANC_READ, 1, 2)
+            val packet = ancPacket(mode, null)
+            // Decided while holding the writer lock: a pick made up to here cancels it, and a later
+            // one is written after it.
+            val sent = writeLock.withLock {
+                sendToSession(target, { sessionTarget(address)?.takeIf { it === target && smartNoise.claim(address) } }) {
+                    writeToSocket(it, packet.toBytes(), packet.toString())
+                }
+            }
+            if (sent) {
+                log("Smart noise control: mode $mode")
+                if (smartNoise.stillClaimed(address)) read(target, Cmd.ANC_READ, 1, 2)
+            }
         }
-        cancelSmartNoise()
+        smartNoise.end()
     }
 
     fun refreshBattery(expectedAddress: String? = null) {
@@ -450,6 +480,7 @@ object Earbuds {
                 p.param(1)?.takeIf { it.size == 1 }?.let { scope.launch { read(sourceSocket, Cmd.ANC_READ, 1, 2) } }
             }
             Cmd.ANC_READ -> parseAncReport(p)?.let { report ->
+                _state.value.address?.let { smartNoise.reported(it, report.mode) }
                 _state.update { it.copy(ancMode = report.mode, ancLevel = report.level) }
             }
             Cmd.AUTO_PAUSE_READ -> p.byte(1)?.let { v -> _state.update { it.copy(autoPause = v == 1) } }
@@ -536,8 +567,9 @@ object Earbuds {
 
     /** [mode] 0 off, 1 noise cancelling, 2 awareness. [level] null = the earbuds' default. */
     fun setAnc(mode: Int, level: Int? = null, expectedAddress: String? = null) {
-        val target = sessionTarget(expectedAddress) ?: return
         // Only the person's own picks come through here, from the app or the tile.
+        (expectedAddress ?: _state.value.address)?.let(smartNoise::personChose)
+        val target = sessionTarget(expectedAddress) ?: return
         _state.value.address?.let { SmartNoise.learn(app, it, mode) }
         _state.update { if (sessionTarget() === target) it.copy(ancMode = mode, ancLevel = if (mode == 0) it.ancLevel else level ?: it.ancLevel) else it }
         write(ancPacket(mode, level), target) { read(it, Cmd.ANC_READ, 1, 2) }

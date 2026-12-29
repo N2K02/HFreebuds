@@ -35,6 +35,7 @@ class NoiseTileService : TileService() {
         address ?: return
         Earbuds.init(this)
         Earbuds.holdForTile()
+        Earbuds.holdSmartNoise(address)
         qsTile?.apply { subtitle = "Connecting…"; state = Tile.STATE_UNAVAILABLE; updateTile() }
         scope.launch {
             val active = Earbuds.state.value

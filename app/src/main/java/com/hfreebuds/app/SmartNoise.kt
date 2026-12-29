@@ -126,8 +126,7 @@ class EarbudsConnectedReceiver : BroadcastReceiver() {
                     Earbuds.awaitSmartNoise()
                 }
             } finally {
-                Earbuds.cancelSmartNoise()
-                if (!Earbuds.screenOpen && !connectedBefore) Earbuds.disconnect()
+                Earbuds.releaseAfterSmartNoise(openedHere = !connectedBefore)
                 pending.finish()
             }
         }

@@ -60,6 +60,20 @@ def tap(node):
     time.sleep(1)
 
 
+def back_to(source, destination):
+    # Use the real system Back action. Don't accidentally leave the destination
+    # on a slow emulator: only retry while the previous page is still visible.
+    if wait_for(source, 5) is None:
+        return False
+    for _ in range(3):
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        if wait_for(destination, 8) is not None:
+            return True
+        if wait_for(source, 3) is None:
+            return False
+    return False
+
+
 def scroll():
     width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
     x = str(width // 2)
@@ -109,6 +123,10 @@ def main():
         elif action == "type":
             adb("shell", "input", "text", value.replace(" ", "%s"))
             time.sleep(1)
+        elif action == "back_to":
+            source, destination = value.split("|", 1)
+            if not back_to(source, destination):
+                fail(f"Back did not return from '{source}' to '{destination}'")
         elif action == "back":
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
             time.sleep(1)

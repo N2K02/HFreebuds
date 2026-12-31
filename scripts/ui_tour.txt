@@ -9,14 +9,14 @@ shot 2-home
 tap Find Device
 expect Connect your earbuds
 shot 3-find-device
-back
+back_to Back|Choose earbuds
 tap About
 shot 4-about
-back
+back_to Back|Choose earbuds
 tap Updates
 wait 2
 shot 5-updates
-back
+back_to Back|Choose earbuds
 tap Choose earbuds
 expect Choose your earbuds
 shot 6-picker

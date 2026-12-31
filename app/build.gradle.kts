@@ -66,13 +66,14 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:updater:0.1.54")
+    implementation("dev.n2k02:updater:0.1.0-exp-15094e780544")
     implementation("dev.n2k02:networkcore:0.1.0-exp-306c8ac99a78")
 }
 
  
 // Shared updater compatibility contract: every Android build must use a pinned
-// dev.n2k02:updater version >= 0.1.19. This task is also available standalone.
+// dev.n2k02:updater stable >= 0.1.19 or the single verified immutable experimental pin.
+// This task is also available standalone.
 val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
     group = "verification"
     description = "Reject missing, dynamic, or outdated shared Android updater dependencies"
@@ -86,6 +87,10 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         }
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
+            // Only the independently verified immutable experimental artifact is exempt;
+            // verifyUpdaterArtifact still checks its SHA and all resolved classpaths.
+            if (version == "0.1.0-exp-15094e780544") return@forEach
+            check(Regex("""\d+(?:\.\d+){2,}""").matches(version)) { "Updater must be a pinned numeric release or the exact verified experiment." }
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -115,8 +120,8 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
                 .mapNotNull { it.moduleVersion }
             val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
                 .associate { it.name to it.version }
-            check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.54")) {
-                "$name resolved shared packages $shared; expected published theme 0.1.21 and updater 0.1.54."
+            check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-15094e780544")) {
+                "$name resolved shared packages $shared; expected published theme 0.1.21 and updater 0.1.0-exp-15094e780544."
             }
             val versions = selected.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
@@ -183,3 +188,50 @@ if (System.getProperty("os.name").startsWith("Linux")) {
         systemProperty("n2k02.native.required", "true")
     }
 }
+
+// Verified exact immutable Maven artifact; no dynamic or general experimental version exception.
+val verifiedUpdaterVersion = "0.1.0-exp-15094e780544"
+val verifiedUpdaterChecksum = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:updater:$verifiedUpdaterVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == verifiedUpdaterChecksum) { "Updater AAR checksum mismatch" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val result = configurations.getByName(name).incoming.resolutionResult
+            val components = result.allComponents.mapNotNull { it.moduleVersion }
+            val up = components.filter { it.group == "dev.n2k02" && it.name == "updater" }.map { it.version }.distinct()
+            val core = components.filter { it.group == "dev.n2k02" && it.name == "networkcore" }.map { it.version }.distinct()
+            check(up == listOf(verifiedUpdaterVersion)) { "$name must resolve exact verified updater: $up" }
+            check(core == listOf(networkCoreVersion)) { "$name must resolve exact verified NetworkCore: $core" }
+            // Updater declares implementation(networkcore), so its edge is exposed at runtime.
+            if (name.endsWith("RuntimeClasspath")) {
+                val edges = result.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
+                    .filter { edge ->
+                        val from = edge.from.moduleVersion
+                        val requested = edge.requested as? org.gradle.api.artifacts.component.ModuleComponentSelector
+                        from?.let { it.group == "dev.n2k02" && it.name == "updater" } == true &&
+                            requested != null && requested.group == "dev.n2k02" && requested.module == "networkcore"
+                    }
+                check(edges.isNotEmpty() && edges.all { edge ->
+                    val requested = edge.requested as org.gradle.api.artifacts.component.ModuleComponentSelector
+                    requested.version == networkCoreVersion && edge.selected.moduleVersion?.version == networkCoreVersion
+                }) { "$name must resolve updater's exact declared NetworkCore edge" }
+                logger.lifecycle("$name verified updater's declared NetworkCore edge $networkCoreVersion")
+            }
+            logger.lifecycle("$name verified updater $verifiedUpdaterVersion and NetworkCore $networkCoreVersion")
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact)
+}
+
+verifySharedUpdaterVersion.configure { dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact) }

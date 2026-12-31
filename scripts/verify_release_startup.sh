@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts the R8-minified release twice from cold, then walks through its pages.
 set -euo pipefail
+python3 scripts/test_reliability.py
 PKG=com.hfreebuds.app
 adb install -r smoke-release.apk
 for attempt in 1 2; do
@@ -15,3 +16,7 @@ for attempt in 1 2; do
   fi
 done
 python3 scripts/ui_tour.py "$PKG" scripts/ui_tour.txt
+# The page walk grants Bluetooth before the baseline; no physical earbuds are paired.
+python3 scripts/reliability.py baseline "$PKG" ui-tour --component "$PKG/.MainActivity"
+python3 scripts/reliability.py ui "$PKG" ui-tour --label Quit
+python3 scripts/reliability.py quit "$PKG" ui-tour

@@ -2,3 +2,6 @@
 # AndroidX/Compose are enough. Keep line numbers so crash stack traces stay readable.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Preserve checked JNI names for the optional Rust implementation.
+-keep class com.hfreebuds.app.NativeApp { *; }

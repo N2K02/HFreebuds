@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -10,12 +12,16 @@ require(Regex("""\d+\.\d""").matches(appVersion)) { "appVersion must look like 1
 val appVersionCode = appVersion.split(".").let { (major, minor) -> major.toInt() * 10 + minor.toInt() }
 
 android {
+    ndkVersion = "28.2.13676358"
+    if (providers.gradleProperty("nativeReleaseTest").orNull == "true") testBuildType = "release"
+    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/nativeAppJni").get().asFile)
     namespace = "com.hfreebuds.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         applicationId = "com.hfreebuds.app"
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 37
         // One decimal place: 1.0, 1.1 … 1.9, 2.0. versionCode 1.4 -> 14 (always goes up).
         versionName = appVersion + ((findProperty("appVersionSuffix") as String?) ?: "")
@@ -45,6 +51,10 @@ android {
 }
 
 dependencies {
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    // AndroidX Test references these annotations in its minified instrumentation APK.
+    androidTestImplementation("com.google.errorprone:error_prone_annotations:2.36.0")
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     // Material 3 Expressive (MaterialExpressiveTheme, expressive shapes/motion/components)
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
@@ -61,6 +71,7 @@ dependencies {
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
     implementation("dev.n2k02:updater:0.1.54")
+    implementation("dev.n2k02:networkcore:0.1.0-exp-306c8ac99a78")
 }
 
  
@@ -120,4 +131,59 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
+
+// Set these only from the exact independently verified shared ARNE package.
+val networkCoreVersion = "0.1.0-exp-306c8ac99a78"
+val networkCoreChecksum = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:networkcore:$networkCoreVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == networkCoreChecksum) { "ARNE AAR checksum mismatch" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" && it.name == "networkcore" }
+                .map { it.version }.distinct()
+            check(versions == listOf(networkCoreVersion)) { "$name must resolve the verified ARNE version: $versions" }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyNetworkCoreArtifact) }
+
+// Build our own bounded Rust module for each existing Android ABI. No prebuilt binaries are checked in.
+val buildNativeApp by tasks.registering(Exec::class) {
+    val source = rootProject.layout.projectDirectory.dir("native")
+    val destination = layout.buildDirectory.dir("generated/nativeAppJni")
+    workingDir(source.asFile)
+    inputs.files(fileTree(source.asFile) { include("src/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build-android.sh", "jni.c") })
+    outputs.dir(destination)
+    commandLine("bash", source.file("build-android.sh").asFile.absolutePath, destination.get().asFile.absolutePath)
+}
+tasks.matching { it.name == "preBuild" || it.name.matches(Regex("merge.*JniLibFolders")) }.configureEach {
+    dependsOn(buildNativeApp)
+}
+
+// Hosted Linux unit tests must execute the real native module rather than only its fallback.
+if (System.getProperty("os.name").startsWith("Linux")) {
+    val hostNativeOutput = layout.buildDirectory.dir("generated/nativeHostTest")
+    val buildHostNativeApp by tasks.registering(Exec::class) {
+        dependsOn(buildNativeApp)
+        val source = rootProject.layout.projectDirectory.dir("native")
+        inputs.files(fileTree(source.asFile) { include("src/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "test-host.sh", "jni.c") })
+        outputs.dir(hostNativeOutput)
+        commandLine("bash", source.file("test-host.sh").asFile.absolutePath, hostNativeOutput.get().asFile.absolutePath)
+    }
+    tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+        dependsOn(buildHostNativeApp)
+        systemProperty("java.library.path", hostNativeOutput.get().asFile.absolutePath)
+        systemProperty("n2k02.native.required", "true")
+    }
 }

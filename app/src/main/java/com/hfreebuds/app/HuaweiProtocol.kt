@@ -121,6 +121,7 @@ class FrameReader {
     // copying for each stray byte or CRC check; only accepted frames escape.
     private val buf = ByteArray(HuaweiPacket.MAX_BODY + HuaweiPacket.FRAME_OVERHEAD)
     private var used = 0
+    private val nativeRanges by lazy { IntArray(1026) }
 
     fun feed(bytes: ByteArray, n: Int): List<ByteArray> {
         require(n in 0..bytes.size)
@@ -138,6 +139,32 @@ class FrameReader {
     }
 
     private fun drain(out: MutableList<ByteArray>) {
+        if (NativeApp.AVAILABLE) {
+            val ranges = nativeRanges
+            val result = try { NativeApp.scanFrames(buf, used, ranges) } catch (_: LinkageError) { -1 }
+            if (result >= 0) {
+                val count = result ushr 16
+                val consumed = result and 0xffff
+                // Validate native output before mutating the reader or returning frames.
+                if (count <= ranges.size / 2 && consumed <= used &&
+                    (0 until count).all { i ->
+                        val start = ranges[i * 2]
+                        val size = ranges[i * 2 + 1]
+                        start >= 0 && size in 8..buf.size && start <= consumed - size &&
+                            (i == 0 || start >= ranges[i * 2 - 2] + ranges[i * 2 - 1])
+                    }) {
+                    repeat(count) { i ->
+                        val start = ranges[i * 2]
+                        out += buf.copyOfRange(start, start + ranges[i * 2 + 1])
+                    }
+                    if (consumed > 0) {
+                        buf.copyInto(buf, destinationOffset = 0, startIndex = consumed, endIndex = used)
+                        used -= consumed
+                    }
+                    return
+                }
+            }
+        }
         var start = 0
         while (start < used) {
             while (start < used && buf[start] != 0x5A.toByte()) start++

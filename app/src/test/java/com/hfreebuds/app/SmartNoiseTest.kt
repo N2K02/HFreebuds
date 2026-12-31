@@ -69,4 +69,49 @@ class SmartNoiseTest {
         assertFalse(apply.contains("SmartNoise.learn("))
         assertTrue(file("src/main/AndroidManifest.xml").contains("android.bluetooth.device.action.ACL_CONNECTED"))
     }
+    @Test fun staleAndBackwardCalendarCannotAutoAct() {
+        val h=days(1,1,1)
+        assertEquals(1,h.expected(9))
+        assertNull(h.expected(31))
+        assertNull(h.expected(1))
+        assertNull(h.learn(40,1).expected())
+        assertNull(h.learn(1,1).expected())
+    }
+
+    @Test fun packedCalendarMigratesAcrossYearAndLeapDay() {
+        val known=NoiseHabit.decode("2026365,0.0,1.85,0.0,0.0,2.5725,0.0")
+        val jan1=java.time.LocalDate.of(2027,1,1).toEpochDay().toInt()
+        assertEquals(jan1-1,known.day)
+        assertEquals(1,known.expected(jan1))
+        assertNull(known.expected(jan1+29))
+        assertEquals(known,NoiseHabit.decode(known.encode()))
+        assertEquals(NoiseHabit(),NoiseHabit.decode("2023366,0,0,0,0,0,0"))
+    }
+
+    @Test fun sparseWeeklyChoiceStillLearnsButMissedWeeksAgeVotes() {
+        val habit=NoiseHabit().learn(0,1).learn(7,1).learn(14,1)
+        assertEquals(1,habit.expected(21))
+        assertTrue(habit.learn(42,1).now[1] < habit.learn(21,1).now[1])
+    }
+
+    @Test fun nativeHabitHasExactManagedParityForGapsRollbackAndRepeatedPicks() {
+        if (java.lang.Boolean.getBoolean("n2k02.native.required")) assertTrue(NativeApp.AVAILABLE)
+        var state=NoiseHabit()
+        val rng=kotlin.random.Random(12)
+        var day=400
+        repeat(2000) {
+            day=(day+rng.nextInt(-5,32)).coerceAtLeast(0)
+            val mode=rng.nextInt(3)
+            val managed=state.learnManaged(day,mode)
+            val actual=state.learn(day,mode)
+            assertEquals(managed,actual)
+            state=actual
+        }
+        if(NativeApp.AVAILABLE) {
+            val bad=floatArrayOf(0f,0f,Float.NaN,0f,0f,0f)
+            assertEquals(-1,NativeApp.learnNoiseHabit(0,1,1,bad))
+            assertEquals(-1,NativeApp.learnNoiseHabit(0,1,1,FloatArray(5)))
+        }
+    }
+
 }

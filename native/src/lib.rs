@@ -46,3 +46,31 @@ fn frame()->Vec<u8>{let mut b=vec![0x5a,0,3,0,1,8];b.extend(crc(&b).to_be_bytes(
 #[test]fn max_batch(){let mut p=[0;1026];let f=frame();let b=f.repeat(512);assert_eq!(scan(&b,&mut p),Some((512<<16)|4096));assert_eq!(scan(&[0;MAX+1],&mut p),None);}
 #[test]fn rejects_bad_crc(){let mut f=frame();f[4]^=0xff;let mut p=[0;1026];assert_eq!(scan(&f,&mut p),Some(8));}
 }
+
+// A bounded daily preference state: same civil day replaces its sole vote;
+// missed weeks decay, stale/backward date resets. No Android/identity data.
+fn learn_habit(day:i32,today:i32,mode:i32,v:&mut [f32])->bool {
+ if v.len()!=6||today<0||!(0..3).contains(&mode)||v.iter().any(|&x|!x.is_finite()||!(0.0..=7.0).contains(&x)){return false}
+ let gap=today as i64-day as i64;
+ let mut base=[0.0f32;3];
+ if day>=0&&(0..=28).contains(&gap){
+   for i in 0..3 {base[i]=if gap==0{v[i]}else{v[i+3]};}
+   if gap>0{for _ in 0..((gap-1)/7){for x in &mut base{*x*=0.85f32;}}}
+ }
+ for i in 0..3{v[i]=base[i];v[i+3]=base[i]*0.85f32+if i==mode as usize{1.0}else{0.0};}
+ true
+}
+#[unsafe(no_mangle)]pub unsafe extern "C" fn learn_noise_habit(day:i32,today:i32,mode:i32,state:*mut f32,n:usize)->i32{
+ if state.is_null()||n!=6{return -1}
+ if learn_habit(day,today,mode,unsafe{core::slice::from_raw_parts_mut(state,n)}){0}else{-1}
+}
+#[cfg(test)]mod habit_tests{
+ use super::*;
+ #[test]fn last_manual_vote_same_day_and_stale_reset(){
+  let mut v=[0.0;6];assert!(learn_habit(-1,10,1,&mut v));assert!(learn_habit(10,10,2,&mut v));assert_eq!(v,[0.,0.,0.,0.,0.,1.]);
+  assert!(learn_habit(10,11,2,&mut v));assert_eq!(v[5],1.85);
+  assert!(learn_habit(11,40,0,&mut v));assert_eq!(v,[0.,0.,0.,1.,0.,0.]);
+  assert!(learn_habit(40,39,1,&mut v));assert_eq!(v,[0.,0.,0.,0.,1.,0.]);
+ }
+ #[test]fn malformed_does_not_mutate(){let mut v=[0.0;6];assert!(!learn_habit(0,1,3,&mut v));assert_eq!(v,[0.;6]);}
+}

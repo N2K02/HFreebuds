@@ -53,5 +53,11 @@ public final class NativeProbe extends Instrumentation {
         check(((Integer)m.invoke(null,data,data.length,pairs))==((1<<16)|12),"frame resync and partial");
         check(pairs[0]==4&&pairs[1]==8,"frame offset/length");
         check(((Integer)m.invoke(null,data,data.length+1,pairs))==-1,"invalid input");
+        java.lang.reflect.Method learn=bridge.getMethod("learnNoiseHabit",int.class,int.class,int.class,float[].class);
+        float[] state=new float[6];
+        check(((Integer)learn.invoke(null,-1,100,1,state))==0&&state[4]==1f,"habit native first vote");
+        check(((Integer)learn.invoke(null,100,100,2,state))==0&&state[4]==0f&&state[5]==1f,"habit native last manual vote");
+        check(((Integer)learn.invoke(null,100,129,0,state))==0&&state[3]==1f&&state[5]==0f,"habit native expiry");
+        check(((Integer)learn.invoke(null,100,101,1,new float[5]))==-1,"habit native bounds");
     }
 }

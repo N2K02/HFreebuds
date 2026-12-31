@@ -15,3 +15,7 @@ for attempt in 1 2; do
   fi
 done
 python3 scripts/ui_tour.py "$PKG" scripts/ui_tour.txt
+# The page walk grants Bluetooth before the baseline; no physical earbuds are paired.
+python3 scripts/reliability.py baseline "$PKG" ui-tour --component "$PKG/.MainActivity"
+python3 scripts/reliability.py ui "$PKG" ui-tour --label Quit
+python3 scripts/reliability.py quit "$PKG" ui-tour

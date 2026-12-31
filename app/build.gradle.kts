@@ -45,11 +45,12 @@ android {
 }
 
 dependencies {
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     // Material 3 Expressive (MaterialExpressiveTheme, expressive shapes/motion/components)
-    implementation("androidx.compose.material3:material3:1.6.0-alpha01")
+    implementation("androidx.compose.material3:material3:1.6.0-alpha03")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.graphics:graphics-shapes:1.1.0")
-    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 

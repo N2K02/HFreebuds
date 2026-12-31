@@ -65,6 +65,8 @@ class SmartNoiseTest {
         assertTrue(smart.contains("pending.finish()"))
         val earbuds = file("src/main/java/com/hfreebuds/app/Earbuds.kt")
         val apply = earbuds.substringAfter("private suspend fun applySmartNoise(").substringBefore("fun refreshBattery(")
+        assertTrue(apply.contains("!SmartNoise.enabled(app)"))
+        assertTrue(apply.contains("smartNoise.claim(address) { SmartNoise.enabled(app) }"))
         assertFalse(apply.contains("setAnc("))
         assertFalse(apply.contains("SmartNoise.learn("))
         assertTrue(file("src/main/AndroidManifest.xml").contains("android.bluetooth.device.action.ACL_CONNECTED"))

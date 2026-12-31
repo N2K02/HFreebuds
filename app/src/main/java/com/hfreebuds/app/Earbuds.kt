@@ -406,6 +406,8 @@ object Earbuds {
 
     suspend fun awaitSmartNoise() = smartNoise.awaitEnd()
 
+    fun cancelSmartNoise() = smartNoise.end()
+
     /** The person is about to pick a mode, so the automatic one stays away. */
     fun holdSmartNoise(address: String) = smartNoise.personChose(address)
 
@@ -418,13 +420,14 @@ object Earbuds {
     private suspend fun applySmartNoise(target: BluetoothSocket) {
         val s = _state.value
         val address = s.address ?: return
+        if (!SmartNoise.enabled(app)) { smartNoise.end(); return }
         if (!smartNoise.isOpen(address) || sessionTarget(address) !== target) return
         smartNoiseChange(SmartNoise.expected(app, address), s.ancMode, s.profile?.awareness == true)?.let { mode ->
             val packet = ancPacket(mode, null)
             // Decided while holding the writer lock: a pick made up to here cancels it, and a later
             // one is written after it.
             val sent = writeLock.withLock {
-                sendToSession(target, { sessionTarget(address)?.takeIf { it === target && smartNoise.claim(address) } }) {
+                sendToSession(target, { sessionTarget(address)?.takeIf { it === target && smartNoise.claim(address) { SmartNoise.enabled(app) } } }) {
                     writeToSocket(it, packet.toBytes(), packet.toString())
                 }
             }

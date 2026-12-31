@@ -45,7 +45,10 @@ internal class SmartNoiseTurn(private val now: () -> Long) {
 
     /** Asked at the moment of sending: true once, and never after the person's own pick. */
     @Synchronized
-    fun claim(address: String): Boolean {
+    fun claim(address: String, enabled: () -> Boolean = { true }): Boolean {
+        // Recheck consent inside the one-time claim; a pending automatic turn
+        // is discarded when consent was revoked, even if it began earlier.
+        if (!enabled()) { turn.value = null; return false }
         if (!isOpen(address)) return false
         turn.value = turn.value?.copy(claimed = true)
         return true

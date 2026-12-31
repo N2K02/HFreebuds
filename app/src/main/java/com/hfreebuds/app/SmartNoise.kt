@@ -101,8 +101,10 @@ internal object SmartNoise {
     private fun habits(context: Context) = context.getSharedPreferences(HABITS, Context.MODE_PRIVATE)
 
     fun enabled(context: Context) = settings(context).getBoolean(ENABLED, false)
-    fun setEnabled(context: Context, on: Boolean) =
+    fun setEnabled(context: Context, on: Boolean) {
         settings(context).edit().putBoolean(ENABLED, on).putBoolean(DECLINED, !on).apply()
+        if (!on) Earbuds.cancelSmartNoise()
+    }
     fun declined(context: Context) = settings(context).getBoolean(DECLINED, false)
     fun forget(context: Context) = habits(context).edit().clear().apply()
 

@@ -135,4 +135,21 @@ class SmartNoiseTurnTest {
         assertTrue("Decided under the writer lock", apply.indexOf("writeLock.withLock") < apply.indexOf("smartNoise.claim(address)"))
         assertTrue(source("SmartNoise.kt").contains("Earbuds.releaseAfterSmartNoise("))
     }
+    @Test fun revokingOptInWhileWriteQueuedCancelsAutomaticButNotManual() = runBlocking {
+        val link=Any()
+        val written=mutableListOf<Int>()
+        var enabled=true
+        turn.expect(buds)
+        assertTrue(turn.isOpen(buds))
+        enabled=false
+        assertFalse(sendToSession(link,{link.takeIf { turn.claim(buds) { enabled } }}){written+=1;true})
+        assertFalse(turn.isOpen(buds))
+        enabled=true // re-enabling does not resurrect a canceled connection turn
+        assertFalse(turn.claim(buds){enabled})
+        turn.personChose(buds)
+        assertTrue(sendToSession(link,{link}){written+=2;true})
+        assertEquals(listOf(2),written)
+        withTimeout(1000){turn.awaitEnd()}
+    }
+
 }

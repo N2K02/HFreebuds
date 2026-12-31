@@ -59,6 +59,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
+    // JVM catalogue validation exercises the real JSON parser, not Android mock stubs.
+    testImplementation("org.json:json:20261213")
 }
 
  // Opt-in compile-only shared library evaluation; no production runtime cutover.

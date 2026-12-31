@@ -31,3 +31,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "HFreebuds"
 include(":app")
+
+if (providers.gradleProperty("nativeReleaseTest").orNull == "true") {
+    include(":nativeprobe")
+}

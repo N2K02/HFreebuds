@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts the R8-minified release twice from cold, then walks through its pages.
 set -euo pipefail
+python3 scripts/test_reliability.py
 PKG=com.hfreebuds.app
 adb install -r smoke-release.apk
 for attempt in 1 2; do

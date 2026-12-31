@@ -13,8 +13,7 @@ back_to Back|Choose earbuds
 tap About
 shot 4-about
 back_to Back|Choose earbuds
-tap Updates
-wait 2
+tap_to Updates|Home|Experimental updates
 shot 5-updates
 back_to Back|Choose earbuds
 tap Choose earbuds

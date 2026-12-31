@@ -2,7 +2,7 @@
 """Drives the installed release APK on an emulator and fails when a page is missing or the app dies.
 
 Usage: ui_tour.py PACKAGE STEPS_FILE. One step per line:
-  tap TEXT | try TEXT | expect TEXT | absent TEXT | type TEXT | back | shell COMMAND | launch | wait SECONDS | shot NAME
+  tap TEXT | tap_to LABEL|SOURCE|DESTINATION | try TEXT | expect TEXT | absent TEXT | type TEXT | back | shell COMMAND | launch | wait SECONDS | shot NAME
 TEXT matches the start of a visible text or description. Screenshots go to ui-tour/.
 """
 import pathlib
@@ -60,6 +60,24 @@ def tap(node):
     time.sleep(1)
 
 
+def tap_to(label, source, destination):
+    # A UIAutomator dump can succeed before a preceding Compose transition is
+    # ready for touch. Require the actual new page, and retry only while the
+    # original page and intended tile are still visible; never tap another page.
+    if wait_for(source, 5) is None or wait_for(destination, 0) is not None:
+        return False
+    for _ in range(3):
+        if wait_for(source, 3) is None:
+            return False
+        target = wait_for(label, 3)
+        if target is None:
+            return False
+        tap(target)
+        if wait_for(destination, 8) is not None:
+            return True
+    return False
+
+
 def back_to(source, destination):
     # Use the real system Back action. Don't accidentally leave the destination
     # on a slow emulator: only retry while the previous page is still visible.
@@ -113,6 +131,10 @@ def main():
                 fail(f"'{value}' not found")
             if action == "tap":
                 tap(node)
+        elif action == "tap_to":
+            label, source, destination = value.split("|", 2)
+            if not tap_to(label, source, destination):
+                fail(f"'{label}' did not open '{destination}' from '{source}'")
         elif action == "try":
             node = wait_for(value, 3)
             if node is not None:

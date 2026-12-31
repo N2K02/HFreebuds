@@ -10,6 +10,16 @@ class UpdateBadgeContractTest {
     private fun source(path: String) = listOf(File(path), File("../$path"))
         .firstOrNull { it.isFile }?.readText() ?: error("Missing $path")
 
+    @Test fun publishedUpdaterPinIsCheckedOnEveryAndroidClasspath() {
+        val build = source("app/build.gradle.kts")
+        assertTrue(build.contains("dev.n2k02:updater:0.1.54"))
+        assertTrue(build.contains("""check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.54"))"""))
+        assertTrue(build.contains("""listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")"""))
+        assertTrue(build.contains("configurations.getByName(name).incoming.resolutionResult.allComponents"))
+        assertTrue(build.contains("dependsOn(verifyComposeMaterial3RuntimeAbi)"))
+        assertTrue(build.contains("dependsOn(verifySharedUpdaterVersion)"))
+    }
+
     @Test fun homeUpdateTileIsBadgedAndNoBottomMenuIsIntroduced() {
         val home = source("app/src/main/java/com/hfreebuds/app/HFreebudsScreen.kt")
         assertTrue(home.contains("target == Page.UPDATES"))

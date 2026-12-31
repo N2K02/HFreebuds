@@ -23,19 +23,30 @@ class HuaweiPacket(val command: Int, val params: LinkedHashMap<Int, ByteArray> =
     fun byte(type: Int): Int? = params[type]?.takeIf { it.size == 1 }?.get(0)?.toInt()
 
     fun toBytes(): ByteArray {
-        val body = ArrayList<Byte>()
-        body += (command shr 8).toByte()
-        body += command.toByte()
-        params.forEach { (type, value) ->
-            body += type.toByte()
-            body += value.size.toByte()
-            value.forEach { body += it }
+        require(command in 0..0xffff)
+        var len = 3 // reserved byte and command
+        for ((type, value) in params) {
+            require(type in 0..255 && value.size <= 255) { "Parameter exceeds one-byte TLV field" }
+            len += 2 + value.size
+            require(len <= MAX_BODY) { "Packet too large" }
         }
-        val len = body.size + 1
-        val head = byteArrayOf(0x5A, (len shr 8).toByte(), len.toByte(), 0x00)
-        val noCrc = head + body.toByteArray()
-        val crc = crc16(noCrc)
-        return noCrc + byteArrayOf((crc shr 8).toByte(), crc.toByte())
+        val frame = ByteArray(len + FRAME_OVERHEAD)
+        frame[0] = 0x5A
+        frame[1] = (len shr 8).toByte()
+        frame[2] = len.toByte()
+        frame[4] = (command shr 8).toByte()
+        frame[5] = command.toByte()
+        var offset = 6
+        for ((type, value) in params) {
+            frame[offset++] = type.toByte()
+            frame[offset++] = value.size.toByte()
+            value.copyInto(frame, offset)
+            offset += value.size
+        }
+        val crc = crc16(frame, 0, offset)
+        frame[offset] = (crc shr 8).toByte()
+        frame[offset + 1] = crc.toByte()
+        return frame
     }
 
     override fun toString(): String =
@@ -60,31 +71,44 @@ class HuaweiPacket(val command: Int, val params: LinkedHashMap<Int, ByteArray> =
             }),
         )
 
-        /** Parses one complete frame (checksum already checked). */
+        internal const val MAX_BODY = 4096
+        internal const val FRAME_OVERHEAD = 5
+
+        /** Parses one complete frame (checksum already checked). Never accept partial TLV values. */
         fun parse(frame: ByteArray): HuaweiPacket? {
-            if (frame.size < 8 || frame[0] != 0x5A.toByte()) return null
+            if (frame.size !in 8..(MAX_BODY + FRAME_OVERHEAD) || frame[0] != 0x5A.toByte()) return null
+            val declared = (frame[1].u8() shl 8) or frame[2].u8()
+            if (declared + FRAME_OVERHEAD != frame.size) return null
             val command = (frame[4].u8() shl 8) or frame[5].u8()
             val params = LinkedHashMap<Int, ByteArray>()
             var i = 6
             val end = frame.size - 2
-            while (i + 2 <= end) {
+            while (i < end) {
+                if (end - i < 2) return null
                 val type = frame[i].u8()
                 val len = frame[i + 1].u8()
-                if (i + 2 + len > end) break
+                if (i + 2 + len > end) return null
                 params[type] = frame.copyOfRange(i + 2, i + 2 + len)
                 i += 2 + len
             }
             return HuaweiPacket(command, params)
         }
 
-        fun crc16(data: ByteArray): Int {
+        private val crcTable = IntArray(256) { index ->
+            var crc = index shl 8
+            repeat(8) {
+                crc = (if (crc and 0x8000 != 0) (crc shl 1) xor 0x1021 else crc shl 1) and 0xffff
+            }
+            crc
+        }
+
+        fun crc16(data: ByteArray): Int = crc16(data, 0, data.size)
+
+        internal fun crc16(data: ByteArray, start: Int, endExclusive: Int): Int {
+            require(start >= 0 && endExclusive in start..data.size)
             var crc = 0
-            for (b in data) {
-                crc = crc xor (b.u8() shl 8)
-                repeat(8) {
-                    crc = if (crc and 0x8000 != 0) (crc shl 1) xor 0x1021 else crc shl 1
-                    crc = crc and 0xFFFF
-                }
+            for (i in start until endExclusive) {
+                crc = ((crc shl 8) xor crcTable[((crc ushr 8) xor data[i].u8()) and 255]) and 0xffff
             }
             return crc
         }
@@ -93,44 +117,62 @@ class HuaweiPacket(val command: Int, val params: LinkedHashMap<Int, ByteArray> =
 
 /** Collects bytes from the socket and cuts them into complete, checksum-valid frames. */
 class FrameReader {
-    private var buf = ByteArray(0)
+    // One bounded scratch buffer per Bluetooth session. No prefix/remainder
+    // copying for each stray byte or CRC check; only accepted frames escape.
+    private val buf = ByteArray(HuaweiPacket.MAX_BODY + HuaweiPacket.FRAME_OVERHEAD)
+    private var used = 0
 
     fun feed(bytes: ByteArray, n: Int): List<ByteArray> {
-        buf += bytes.copyOf(n)
+        require(n in 0..bytes.size)
         val out = ArrayList<ByteArray>()
-        while (true) {
-            val start = buf.indexOfFirst { it == 0x5A.toByte() }
-            if (start < 0) { buf = ByteArray(0); break }
-            if (start > 0) buf = buf.copyOfRange(start, buf.size)
-            if (buf.size < 4) break
-            val len = (buf[1].u8() shl 8) or buf[2].u8()
-            val total = len + 5
-            if (len < 3 || len > 4096) { buf = buf.copyOfRange(1, buf.size); continue }
-            if (buf.size < total) {
-                // Maybe this 5A was a stray byte: skip to a later complete, valid frame if there is one.
-                val next = (1 until buf.size).firstOrNull { j -> buf[j] == 0x5A.toByte() && validAt(j) }
-                if (next != null) { buf = buf.copyOfRange(next, buf.size); continue }
-                break
-            }
-            val frame = buf.copyOfRange(0, total)
-            val crc = (frame[total - 2].u8() shl 8) or frame[total - 1].u8()
-            if (HuaweiPacket.crc16(frame.copyOfRange(0, total - 2)) == crc) {
-                out += frame
-                buf = buf.copyOfRange(total, buf.size)
-            } else {
-                buf = buf.copyOfRange(1, buf.size) // not a real frame start
-            }
+        var offset = 0
+        while (offset < n) {
+            val count = minOf(n - offset, buf.size - used)
+            bytes.copyInto(buf, used, offset, offset + count)
+            used += count
+            offset += count
+            drain(out)
+            check(used < buf.size) { "Full frame buffer did not advance" }
         }
         return out
     }
 
+    private fun drain(out: MutableList<ByteArray>) {
+        var start = 0
+        while (start < used) {
+            while (start < used && buf[start] != 0x5A.toByte()) start++
+            if (used - start < 4) break
+            val len = (buf[start + 1].u8() shl 8) or buf[start + 2].u8()
+            val total = len + HuaweiPacket.FRAME_OVERHEAD
+            if (len !in 3..HuaweiPacket.MAX_BODY) { start++; continue }
+            if (used - start < total) {
+                // Same resync rule as before: a stray 5A may precede an
+                // entire valid frame that is already available.
+                var next = start + 1
+                while (next < used && (buf[next] != 0x5A.toByte() || !validAt(next))) next++
+                if (next == used) break
+                start = next
+                continue
+            }
+            if (validAt(start)) {
+                out += buf.copyOfRange(start, start + total)
+                start += total
+            } else start++
+        }
+        if (start > 0) {
+            buf.copyInto(buf, destinationOffset = 0, startIndex = start, endIndex = used)
+            used -= start
+        }
+    }
+
     private fun validAt(j: Int): Boolean {
-        if (j + 4 > buf.size) return false
+        if (used - j < 4) return false
         val len = (buf[j + 1].u8() shl 8) or buf[j + 2].u8()
-        val total = len + 5
-        if (len < 3 || len > 4096 || j + total > buf.size) return false
-        val crc = (buf[j + total - 2].u8() shl 8) or buf[j + total - 1].u8()
-        return HuaweiPacket.crc16(buf.copyOfRange(j, j + total - 2)) == crc
+        val total = len + HuaweiPacket.FRAME_OVERHEAD
+        if (len !in 3..HuaweiPacket.MAX_BODY || used - j < total) return false
+        val end = j + total - 2
+        val crc = (buf[end].u8() shl 8) or buf[end + 1].u8()
+        return HuaweiPacket.crc16(buf, j, end) == crc
     }
 }
 

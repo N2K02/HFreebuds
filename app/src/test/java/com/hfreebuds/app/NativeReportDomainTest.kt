@@ -73,6 +73,29 @@ class NativeReportDomainTest {
         }
     }
 
+    @Test fun chirpNativeMatchesManagedStereoAndSilence(){
+        requireNative()
+        val managed=ShortArray(882);val actual=ShortArray(882)
+        val rng=Random(831)
+        repeat(500){i->
+            val start=if(i<8) listOf(0L,6173L,6174L,8819L,8820L,8821L,44100L,2646000L)[i]
+                else rng.nextLong(44_100L*60*120)
+            val gain=listOf(0f,0.10f,0.35f,0.85f)[i%4]
+            for(side in 0..2){
+                TonePcm.fill(managed,start,side,gain,false)
+                assertEquals(0,NativeApp.generateChirpNative(actual,start,side,gain))
+                for(j in actual.indices)
+                    assertTrue("sample $start/$j",kotlin.math.abs(actual[j].toInt()-managed[j].toInt())<=1)
+                assertTrue(TonePcm.fill(actual,start,side,gain))
+            }
+        }
+        actual.fill(7)
+        assertEquals(-1,NativeApp.generateChirpNative(actual,0,3,0.35f))
+        assertEquals(-1,NativeApp.generateChirpNative(actual,0,2,Float.NaN))
+        assertEquals(-1,NativeApp.generateChirpNative(actual,Long.MAX_VALUE,2,0.35f))
+        assertArrayEquals(ShortArray(882){7},actual)
+    }
+
     @Test fun batteryFoldHostBenchmarkIncludingPackingAndJni() {
         requireNative()
         val old=Battery(44,55,66,77,true,false,false)

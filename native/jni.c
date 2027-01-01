@@ -93,3 +93,17 @@ JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_linkEndNative(
     (void)env; (void)cls;
     return link_end_status(bytes, packets, failed);
 }
+
+
+extern int32_t generate_chirp(int16_t*,size_t,int64_t,int32_t,float);
+JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_generateChirpNative(
+    JNIEnv *env,jclass cls,jshortArray out,jlong start,jint side,jfloat gain) {
+    (void)cls;
+    if(!out||(*env)->GetArrayLength(env,out)!=882)return -1;
+    int16_t block[882];
+    if(generate_chirp(block,882,start,side,gain)!=0)return -1;
+    jshort samples[882];
+    for(size_t i=0;i<882;i++)samples[i]=(jshort)block[i];
+    (*env)->SetShortArrayRegion(env,out,0,882,samples);
+    return (*env)->ExceptionCheck(env)?-1:0;
+}

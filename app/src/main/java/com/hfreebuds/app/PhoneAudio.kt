@@ -26,8 +26,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import java.io.IOException
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
  * Find my earbuds: plays a loud chirping tone on the left, right or both earbuds.
@@ -135,14 +133,9 @@ object FindTone {
                         if (offset >= chunk.size) {
                             val elapsed = (SystemClock.elapsedRealtime() - started).toFloat() / duration
                             val gain = if (rising) (0.10f + elapsed * 3f).coerceAtMost(0.85f) else 0.35f
-                            for (i in 0 until chunk.size / 2) {
-                                val pos = (sample % (rate / 5)).toDouble() / (rate / 5)
-                                val f = 2400 + 1000 * pos
-                                val value = if (pos < 0.7) (sin(2 * PI * f * sample / rate) * 32767 * gain).toInt().toShort() else 0.toShort()
-                                chunk[i * 2] = if (side != Side.RIGHT) value else 0.toShort()
-                                chunk[i * 2 + 1] = if (side != Side.LEFT) value else 0.toShort()
-                                sample++
-                            }
+                            val channel = when (side) { Side.LEFT -> 0; Side.RIGHT -> 1; Side.BOTH -> 2 }
+                            TonePcm.fill(chunk, sample, channel, gain)
+                            sample += chunk.size / 2
                             offset = 0
                         }
                         val written = output.write(chunk, offset, chunk.size - offset, AudioTrack.WRITE_NON_BLOCKING)

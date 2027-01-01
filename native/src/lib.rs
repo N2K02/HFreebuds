@@ -426,3 +426,68 @@ fn distinguish_empty_incomplete_and_live_link_termination() {
     assert_eq!(link_end_status(1, 1, 1), 4);
     assert_eq!(link_end_status(1, 1, 2), 0);
 }
+
+
+// Generate one 10 ms stereo block, preserving the existing 44.1 kHz chirp,
+// silent interval, channel selection and caller-owned gain. No audio I/O.
+#[cfg(not(test))]
+fn chirp_sin(x:f64)->f64 {
+    unsafe extern "C" { #[link_name="sin"] fn c_sin(x:f64)->f64; }
+    // SAFETY: libm sine accepts every finite input and retains no pointer.
+    unsafe { c_sin(x) }
+}
+#[cfg(test)]
+fn chirp_sin(x:f64)->f64 {x.sin()}
+
+const CHIRP_FRAMES:usize=441;
+fn chirp_block(out:&mut [i16],start:i64,side:i32,gain:f32)->bool{
+    if out.len()!=2*CHIRP_FRAMES || start<0 || start.checked_add(CHIRP_FRAMES as i64).is_none()
+        || !(0..=2).contains(&side) || !gain.is_finite() || !(0.0..=0.85).contains(&gain){return false;}
+    let rate=44100.0;
+    for (i,frame) in out.chunks_exact_mut(2).enumerate(){
+        let sample=start+i as i64;
+        let pos=(sample%8820) as f64/8820.0;
+        let freq=2400.0+1000.0*pos;
+        let v=if pos<0.7 {
+            (chirp_sin(2.0*core::f64::consts::PI*freq*sample as f64/rate)*32767.0*gain as f64) as i16
+        }else{0};
+        frame[0]=if side!=1{v}else{0};
+        frame[1]=if side!=0{v}else{0};
+    }
+    true
+}
+
+/// SAFETY: JNI supplies a private, aligned writable block of exactly len i16s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn generate_chirp(out:*mut i16,len:usize,start:i64,side:i32,gain:f32)->i32{
+    if out.is_null()||!out.is_aligned()||len!=2*CHIRP_FRAMES{return -1;}
+    if chirp_block(unsafe{core::slice::from_raw_parts_mut(out,len)},start,side,gain){0}else{-1}
+}
+
+#[cfg(test)]
+mod chirp_tests{
+    use super::*;
+    #[test] fn channel_silence_and_gain(){
+        let mut both=[0i16;882];let mut left=both;let mut right=both;
+        assert!(chirp_block(&mut both,0,2,0.35));
+        assert!(chirp_block(&mut left,0,0,0.35));
+        assert!(chirp_block(&mut right,0,1,0.35));
+        assert!(both.iter().any(|&v|v!=0));
+        for i in 0..441{
+            assert_eq!(both[2*i],both[2*i+1]);
+            assert_eq!(left[2*i],both[2*i]);assert_eq!(left[2*i+1],0);
+            assert_eq!(right[2*i],0);assert_eq!(right[2*i+1],both[2*i+1]);
+            assert!((both[2*i] as i32).abs()<=11469);
+        }
+        assert!(chirp_block(&mut both,6174,2,0.85));
+        assert!(both.iter().all(|&v|v==0));
+    }
+    #[test] fn invalid_parameters_do_not_mutate(){
+        let mut out=[7i16;882];
+        for (start,side,gain) in [(-1,2,0.35),(i64::MAX,2,0.35),(0,3,0.35),(0,2,f32::NAN),(0,2,0.86)]{
+            assert!(!chirp_block(&mut out,start,side,gain));
+            assert_eq!(out,[7;882]);
+        }
+        assert!(!chirp_block(&mut out[..881],0,2,0.35));
+    }
+}

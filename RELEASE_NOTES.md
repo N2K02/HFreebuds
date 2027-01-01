@@ -1,9 +1,9 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-293 -->
+<!-- Compared with: experimental-pr-58-run-294 -->
 
-- Improved: Update status cards now use neutral surfaces while action buttons follow Android’s system accent.
+- Changed: Find My Earbuds generates its existing stereo chirp in bounded Rust PCM batches, retaining the same volume and selected-device routing safeguards.
 
 ## Stable
 <!-- Compared with: v7.8 -->

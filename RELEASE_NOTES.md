@@ -1,11 +1,9 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-287 -->
+<!-- Compared with: experimental-pr-58-run-288 -->
 
-- Improved: Native battery reports preserve unreported earbuds and charging state.
-- Improved: ANC and gesture reports retain signed options and distinguish missing values.
-- Improved: Smart Noise uses native decision logic while preserving manual choices and opt-in consent.
+- Improved: Bluetooth diagnostics distinguish links that closed before receiving data, incomplete replies and read errors without exposing raw error details.
 
 ## Stable
 <!-- Compared with: v7.8 -->

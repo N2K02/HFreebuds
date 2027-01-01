@@ -59,6 +59,16 @@ public final class NativeProbe extends Instrumentation {
         check(java.util.Arrays.equals(values,new int[]{3,13,2,1,11,0}),"TLV order/last duplicate");
         raw[12]=100; // A structurally incomplete TLV must not return partial params.
         check(index.invoke(null, (Object)raw)==null,"TLV malformed rejection");
+        // Exercise actual Kotlin receive path in the minified target (not a
+        // duplicate test implementation); the native batch marker must be true.
+        Class<?> readerClass=Class.forName(TARGET+".FrameReader",true,bridge.getClassLoader());
+        Object reader=readerClass.getConstructor().newInstance();
+        java.lang.reflect.Method feed=readerClass.getMethod("feedPackets",byte[].class,int.class);
+        java.lang.reflect.Method used=readerClass.getMethod("getLastBatchUsedRust");
+        java.util.List<?> packets=(java.util.List<?>)feed.invoke(reader,data,data.length);
+        check(packets.size()==1&&Boolean.TRUE.equals(used.invoke(reader)),"production native receive batch");
+        byte[] rest=new byte[]{body[4],body[5],(byte)(crc>>8),(byte)crc};
+        check(((java.util.List<?>)feed.invoke(reader,rest,rest.length)).size()==1,"production partial frame completion");
         java.lang.reflect.Method learn=bridge.getMethod("learnNoiseHabit",int.class,int.class,int.class,float[].class);
         float[] state=new float[6];
         check(((Integer)learn.invoke(null,-1,100,1,state))==0&&state[4]==1f,"habit native first vote");

@@ -5,3 +5,11 @@
 
 # Preserve checked JNI names for the optional Rust implementation.
 -keep class com.hfreebuds.app.NativeApp { *; }
+
+# Test-only signed instrumentation exercises the same production batch entry
+# point as the Bluetooth reader, without requiring physical hardware.
+-keep class com.hfreebuds.app.FrameReader {
+    public <init>();
+    public java.util.List feedPackets(byte[], int);
+    public boolean getLastBatchUsedRust();
+}

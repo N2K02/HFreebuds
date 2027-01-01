@@ -37,3 +37,18 @@ JNIEXPORT jintArray JNICALL Java_com_hfreebuds_app_NativeApp_indexTlvs(JNIEnv *e
  if(output&&result)(*env)->SetIntArrayRegion(env,output,0,result*3,raw);
  return output;
 }
+
+extern int32_t scan_frame_packets(const uint8_t*,size_t,int32_t*,size_t);
+JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_scanPackets(JNIEnv *env,jclass cls,jbyteArray b,jint used,jintArray words){
+ (void)cls;
+ if(!b||!words||used<0||used>4101||used>(*env)->GetArrayLength(env,b)||(*env)->GetArrayLength(env,words)!=2052)return -1;
+ jbyte input[4101];
+ jint out[2052];
+ if(used>0)(*env)->GetByteArrayRegion(env,b,0,used,input);
+ if((*env)->ExceptionCheck(env))return -1;
+ jint packed=scan_frame_packets((const uint8_t*)input,(size_t)used,out,2052);
+ if(packed<0||(packed>>16)>2052)return -1;
+ jint n=packed>>16;
+ if(n>0)(*env)->SetIntArrayRegion(env,words,0,n,out);
+ return packed;
+}

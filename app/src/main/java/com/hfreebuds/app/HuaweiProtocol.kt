@@ -144,30 +144,103 @@ class HuaweiPacket(val command: Int, val params: LinkedHashMap<Int, ByteArray> =
 }
 
 /** Collects bytes from the socket and cuts them into complete, checksum-valid frames. */
-class FrameReader {
+class FrameReader(private val allowNative: Boolean = true) {
     // One bounded scratch buffer per Bluetooth session. No prefix/remainder
     // copying for each stray byte or CRC check; only accepted frames escape.
     private val buf = ByteArray(HuaweiPacket.MAX_BODY + HuaweiPacket.FRAME_OVERHEAD)
     private var used = 0
     private val nativeRanges by lazy { IntArray(1026) }
+    private val packetWords by lazy { IntArray(2052) }
+    var lastBatchUsedRust = false
+        private set
 
     fun feed(bytes: ByteArray, n: Int): List<ByteArray> {
-        require(n in 0..bytes.size)
         val out = ArrayList<ByteArray>()
+        ingest(bytes,n) { drain(out) }
+        return out
+    }
+
+    /** The production RFCOMM reader avoids allocating intermediate complete
+     * frames or crossing JNI again for each frame's TLV index. */
+    fun feedPackets(bytes: ByteArray,n:Int): List<HuaweiPacket> {
+        val out=ArrayList<HuaweiPacket>()
+        lastBatchUsedRust=n>0
+        ingest(bytes,n) {
+            if (!drainPackets(out)) {
+                lastBatchUsedRust=false
+                val frames=ArrayList<ByteArray>()
+                drain(frames)
+                frames.forEach { f ->
+                    (if (allowNative) HuaweiPacket.parse(f) else HuaweiPacket.parseKotlin(f))?.let(out::add)
+                }
+            }
+        }
+        return out
+    }
+
+    private inline fun ingest(bytes:ByteArray,n:Int,drainBatch:()->Unit) {
+        require(n in 0..bytes.size)
         var offset = 0
         while (offset < n) {
             val count = minOf(n - offset, buf.size - used)
             bytes.copyInto(buf, used, offset, offset + count)
             used += count
             offset += count
-            drain(out)
+            drainBatch()
             check(used < buf.size) { "Full frame buffer did not advance" }
         }
-        return out
+    }
+
+    private fun drainPackets(out:MutableList<HuaweiPacket>): Boolean {
+        if (!allowNative || !NativeApp.AVAILABLE) return false
+        val words=packetWords
+        val packed=try { NativeApp.scanPackets(buf,used,words) }
+            catch (_:LinkageError) { -1 } catch (_:SecurityException) { -1 }
+        if(packed<0)return false
+        val count=packed ushr 16
+        val consumed=packed and 0xffff
+        if(count>words.size||consumed>used)return false
+        val first=out.size
+        fun reject():Boolean {
+            // No partial publication or buffer consumption on invalid metadata.
+            while(out.size>first)out.removeAt(out.lastIndex)
+            return false
+        }
+        var cursor=0
+        var previousEnd=0
+        while(cursor<count){
+            if(count-cursor<3)return reject()
+            val start=words[cursor++]
+            val size=words[cursor++]
+            val params=words[cursor++]
+            if(start<previousEnd||size !in 8..buf.size||start>consumed-size||
+                params !in 0..256||params>count-cursor)return reject()
+            val end=start+size
+            if(buf[start]!=0x5a.toByte()||((buf[start+1].u8() shl 8) or buf[start+2].u8())+HuaweiPacket.FRAME_OVERHEAD!=size)
+                return reject()
+            val map=LinkedHashMap<Int,ByteArray>()
+            repeat(params){
+                val word=words[cursor++]
+                val valueStart=word ushr 16
+                val type=(word ushr 8) and 255
+                val len=word and 255
+                if(valueStart<start+8||valueStart>end-2-len||map.containsKey(type)||
+                    buf[valueStart-2].u8()!=type||buf[valueStart-1].u8()!=len)return reject()
+                map[type]=buf.copyOfRange(valueStart,valueStart+len)
+            }
+            val command=(buf[start+4].u8() shl 8) or buf[start+5].u8()
+            out+=HuaweiPacket(command,map)
+            previousEnd=end
+        }
+        if(consumed>0){
+            buf.copyInto(buf,destinationOffset=0,startIndex=consumed,endIndex=used)
+            used-=consumed
+        }
+        return true
     }
 
     private fun drain(out: MutableList<ByteArray>) {
-        if (NativeApp.AVAILABLE) {
+        if (allowNative && NativeApp.AVAILABLE) {
             val ranges = nativeRanges
             val result = try { NativeApp.scanFrames(buf, used, ranges) } catch (_: LinkageError) { -1 }
             if (result >= 0) {

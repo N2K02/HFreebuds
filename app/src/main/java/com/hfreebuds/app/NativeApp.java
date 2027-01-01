@@ -8,5 +8,6 @@ public final class NativeApp {
         catch (LinkageError | SecurityException e) { ok = false; } AVAILABLE = ok; }
     public static native int learnNoiseHabit(int day, int today, int mode, float[] state);
     public static native int[] indexTlvs(byte[] frame);
+    public static native int scanPackets(byte[] input, int used, int[] packetWords);
     public static native int scanFrames(byte[] input, int used, int[] offsetsAndSizes);
 }

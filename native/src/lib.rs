@@ -165,3 +165,84 @@ mod tlv_tests {
         }
     }
 }
+
+// One RFCOMM read batch: scan/check CRC and index valid TLVs before returning
+// to Kotlin. The original stream resynchronization and consumed boundary are
+// identical; CRC-valid malformed TLVs are consumed but do not emit a packet.
+// Output records [frameStart, frameSize, uniqueParamCount, packedParams...];
+// each param is [absolute value offset (upper16), type (8), length (8)].
+// At worst every two wire bytes yield one int, plus three ints per >=8-byte
+// envelope, so 2052 ints covers the 4101-byte receive buffer.
+const PACKET_WORDS:usize=2052;
+fn scan_packets(b:&[u8],out:&mut[i32])->Option<i32>{
+    if b.len()>MAX||out.len()!=PACKET_WORDS{return None;}
+    let mut pairs=[0i32;1026];
+    let found=scan(b,&mut pairs)?;
+    let consumed=(found&0xffff) as usize;
+    let frames=(found>>16) as usize;
+    let mut cursor=0usize;
+    let mut params=[0i32;768];
+    for frame in pairs[..frames*2].chunks_exact(2) {
+        let start=frame[0] as usize;
+        let size=frame[1] as usize;
+        let Some(count)=index_tlvs(b.get(start..start+size)?,&mut params) else{continue;};
+        if cursor+3+count>out.len(){return None;}
+        out[cursor]=start as i32;
+        out[cursor+1]=size as i32;
+        out[cursor+2]=count as i32;
+        cursor+=3;
+        for p in params[..3*count].chunks_exact(3){
+            let offset=start+p[1] as usize;
+            out[cursor]=((offset as i32)<<16)|(p[0]<<8)|p[2];
+            cursor+=1;
+        }
+    }
+    Some(((cursor as i32)<<16)|consumed as i32)
+}
+
+/// SAFETY: JNI supplies distinct, bounded input/output arrays exclusively
+/// for this call. No data is retained and no heap allocation is performed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scan_frame_packets(b:*const u8,n:usize,out:*mut i32,m:usize)->i32{
+    if b.is_null()||out.is_null()||n>MAX||m!=PACKET_WORDS{return -1;}
+    scan_packets(unsafe{core::slice::from_raw_parts(b,n)},unsafe{core::slice::from_raw_parts_mut(out,m)}).unwrap_or(-1)
+}
+#[cfg(test)]
+mod packet_batch_tests{
+    use super::*;
+    fn make(command:u16,tlvs:&[u8])->Vec<u8>{
+        let mut b=vec![0x5a,0,0,0,(command>>8) as u8,command as u8];
+        b[1..3].copy_from_slice(&((3+tlvs.len()) as u16).to_be_bytes());
+        b.extend(tlvs);b.extend(crc(&b).to_be_bytes());b
+    }
+    #[test]fn one_batch_duplicate_offsets_skip_malformed_and_keep_partial(){
+        let good=make(0x0108,&[3,1,9,1,0,3,2,4,5]);
+        let invalid=make(0x0108,&[1,2,9]);
+        let suffix=make(0x2b04,&[]);
+        let mut bytes=vec![0x5a,0x0f,0xff,0];
+        bytes.extend(&good);bytes.extend(&invalid);bytes.extend(&suffix);bytes.extend(&good[..4]);
+        let mut out=[0;PACKET_WORDS];
+        let consumed=bytes.len()-4;
+        let v=scan_packets(&bytes,&mut out).unwrap();
+        assert_eq!((v&0xffff) as usize,consumed);
+        assert_eq!(v>>16,8);
+        assert_eq!(&out[..8],&[4,good.len() as i32,2,((4+13)<<16)|(3<<8)|2,((4+11)<<16)|(1<<8),
+            (4+good.len()+invalid.len()) as i32,suffix.len() as i32,0]);
+    }
+    #[test]fn maximum_zero_length_packet_batch_fits(){
+        let frame=make(0x0108,&[]);
+        let mut out=[0;PACKET_WORDS];
+        let data=frame.repeat(512);
+        assert_eq!(scan_packets(&data,&mut out),Some((1536<<16)|4096));
+        assert_eq!(&out[1533..1536],&[4088,8,0]);
+        assert_eq!(scan_packets(&[0;MAX+1],&mut out),None);
+        assert_eq!(scan_packets(&[],&mut out[..2051]),None);
+    }
+    #[test]fn large_unique_tlv_frames_fit_bound(){
+        let tlvs:Vec<u8>=(0..=255u8).flat_map(|t|[t,0]).collect();
+        let f=make(0x0108,&tlvs);
+        let data=f.repeat(7);
+        let mut out=[0;PACKET_WORDS];
+        assert_eq!(scan_packets(&data,&mut out),Some((7*259<<16)|data.len() as i32));
+    }
+}

@@ -261,8 +261,7 @@ object Earbuds {
             while (scope.isActive) {
                 val n = input.read(buf)
                 if (n < 0) break
-                for (frame in reader.feed(buf, n)) {
-                    val pkt = HuaweiPacket.parse(frame) ?: continue
+                for (pkt in reader.feedPackets(buf, n)) {
                     synchronized(connectionLock) {
                         if (socket !== sock) return
                         // Raw packet formatting/redaction is expensive under bursty Bluetooth traffic.

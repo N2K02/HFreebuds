@@ -20,3 +20,17 @@
     public byte[] toBytes();
     public boolean getLastEncodingUsedRust();
 }
+
+# Signed isolated instrumentation uses the actual application battery report
+# decoder, with wholly synthetic numeric levels (no Bluetooth writes).
+-keep class com.hfreebuds.app.BatteryReportDecoder { public static com.hfreebuds.app.Battery mergeNative(...); }
+-keep class com.hfreebuds.app.Battery {
+    public <init>(java.lang.Integer,java.lang.Integer,java.lang.Integer,java.lang.Integer,boolean,boolean,boolean);
+    public java.lang.Integer getLeft();
+    public java.lang.Integer getRight();
+    public java.lang.Integer getCase();
+    public java.lang.Integer getGlobal();
+    public boolean getLeftCharging();
+    public boolean getRightCharging();
+    public boolean getCaseCharging();
+}

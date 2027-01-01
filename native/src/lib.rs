@@ -302,3 +302,102 @@ mod encoder_tests{
         let mut f=[0;8];assert!(!complete_frame(&mut f,-1));assert_eq!(f,[0;8]);
     }
 }
+
+// Fixed numeric report state. Zero encodes unavailable; 1..256 encode byte
+// values 0..255. Original Android battery/session identity stays managed.
+const BAT_MASK:i64=(1i64<<39)-1;
+#[unsafe(no_mangle)]
+pub extern "C" fn merge_battery_report(old:i64,global:i32,levels:i32,charging:i32)->i64{
+    if !(0..=BAT_MASK).contains(&old)||!(-1..=255).contains(&global)||
+       !(-1..=0x00ff_ffff).contains(&levels)||!(0..=63).contains(&charging){return -1;}
+    for i in 0..4{if (old>>(9*i))&511>256{return -1;}}
+    // Low three bits of charging are presence flags, high three are values.
+    let present=charging&7;let values=(charging>>3)&7;
+    if values&!present!=0{return -1;}
+    let mut result=old;
+    if global>=0{result=(result&!(511i64<<27))|((global as i64+1)<<27);}
+    if levels>=0{
+        for i in 0..3 {
+            let v=(levels>>(8*i))&255;
+            let encoded=if (1..=100).contains(&v){v+1}else{0};
+            result=(result&!(511i64<<(9*i)))|((encoded as i64)<<(9*i));
+        }
+    }
+    for i in 0..3{
+        if present&(1<<i)!=0{
+            result=(result&!(1i64<<(36+i)))|((((values>>i)&1)as i64)<<(36+i));
+        }
+    }
+    result
+}
+// Signed gesture options including -1 ("off") remain distinct from absent.
+#[unsafe(no_mangle)]
+pub extern "C" fn decode_numeric_report(kind:i32,a:i32,b:i32,c:i32)->i32 {
+    if kind==0{
+        return if (-128..=127).contains(&a)&&(0..=255).contains(&b){(a+128)|(b<<8)}else{-1};
+    }
+    if !(1..=3).contains(&kind)||[a,b,c].iter().any(|&x|!(-129..=127).contains(&x)){return -1;}
+    let found=if kind==1{a!=-129||b!=-129||c!=-129}else{a!=-129||b!=-129};
+    if !found{return -2;}
+    let last=if kind==3{-129}else{c};
+    (a+129)|((b+129)<<9)|((last+129)<<18)
+}
+// All one-turn timing, user-choice precedence and consent-dependent claim
+// decisions live in original Rust. Address equality, Android clock/consent
+// reads, flow publication, writer lock and Bluetooth socket ownership stay managed.
+#[unsafe(no_mangle)]
+pub extern "C" fn smart_turn_policy(op:i32,flags:i32,seen:i32,mode:i32,now:i64,until:i64,chosen_at:i64)->i32{
+    if !(0..=31).contains(&flags)||!(-1..=255).contains(&seen)||!(-1..=255).contains(&mode)||now<0{return -1;}
+    let same=flags&1!=0;let claimed=flags&2!=0;let choice_matches=flags&4!=0;let enabled=flags&8!=0;let seen_known=flags&16!=0;
+    let open=same&&!claimed&&now<=until;
+    match op{
+        0=>if choice_matches&&now.checked_sub(chosen_at).is_some_and(|gap|(0..=30_000).contains(&gap)){1}else{2},
+        1=>if !same||claimed{0}else if !seen_known{3}else if seen!=mode{4}else{0},
+        2=>if !enabled{1}else if open{5}else{0},
+        3=>if open{5}else{0},
+        4=>if same&&claimed{5}else{0},
+        5=>if same{1}else{0},
+        _=>-1
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn expected_noise_habit(day:i32,today:i32,a:f32,b:f32,c:f32)->i32 {
+    let age=today as i64-day as i64;
+    if [a,b,c].iter().any(|v|!v.is_finite()||!(0.0..=7.0).contains(v)){return -2;}
+    if day<0||!(0..=28).contains(&age){return -1;}
+    let total=(a+b)+c;
+    let (mode,best)=if a>=b&&a>=c{(0,a)}else if b>=c{(1,b)}else{(2,c)};
+    if total>=2.5&&best/total>=0.75{mode}else{-1}
+}
+#[cfg(test)]
+mod report_domain_tests {
+    use super::*;
+    #[test]fn battery_merge_partial_and_invalid(){
+        let old=(76i64<<27)|(81<<0)|(71<<9)|(61<<18)|(1i64<<36);
+        let r=merge_battery_report(old,-1,0|(40<<8)|(101<<16),2|(2<<3));
+        assert_eq!(r&511,0);assert_eq!((r>>9)&511,41);assert_eq!((r>>18)&511,0);
+        assert_eq!((r>>27)&511,76);assert_eq!((r>>36)&7,3);
+        assert_eq!(merge_battery_report(old,-1,-1,0),old);
+        assert_eq!(merge_battery_report(old,-1,-1,8),-1);
+        assert_eq!(merge_battery_report(511,0,-1,0),-1);
+    }
+    #[test]fn signed_report_and_missing(){
+        assert_eq!(decode_numeric_report(0,-1,255,0),127|(255<<8));
+        assert_eq!(decode_numeric_report(1,-129,-129,-1),128<<18);
+        assert_eq!(decode_numeric_report(2,-129,-129,-1),-2);
+        assert_eq!(decode_numeric_report(3,2,-129,4),131);
+        assert_eq!(decode_numeric_report(1,128,0,0),-1);
+    }
+    #[test]fn turn_choice_and_consent(){
+        assert_eq!(smart_turn_policy(0,4,-1,-1,30_000,0,0),1);
+        assert_eq!(smart_turn_policy(0,4,-1,-1,30_001,0,0),2);
+        assert_eq!(smart_turn_policy(2,9,-1,-1,60_000,60_000,0),5);
+        assert_eq!(smart_turn_policy(2,9,-1,-1,60_001,60_000,0),0);
+        assert_eq!(smart_turn_policy(2,1,-1,-1,0,1000,0),1);
+        assert_eq!(smart_turn_policy(1,17,1,2,10,1000,0),4);
+        assert_eq!(smart_turn_policy(1,19,1,2,10,1000,0),0);
+        assert_eq!(expected_noise_habit(0,28,3.0,0.0,0.0),0);
+        assert_eq!(expected_noise_habit(0,29,3.0,0.0,0.0),-1);
+        assert_eq!(expected_noise_habit(0,0,f32::NAN,0.0,0.0),-2);
+    }
+}

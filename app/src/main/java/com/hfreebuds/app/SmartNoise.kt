@@ -51,6 +51,15 @@ internal data class NoiseHabit(
 
     /** Unknown, stale or backward civil clock cannot auto-apply an old habit. */
     fun expected(today: Int = day): Int? {
+        if(NativeApp.AVAILABLE&&now.size==MODES){
+            val selected=try{NativeApp.expectedHabitNative(day,today,now[0],now[1],now[2])}
+                catch (_:LinkageError){-2} catch (_:SecurityException){-2}
+            if(selected in -1..2)return selected.takeIf{it>=0}
+        }
+        return expectedManaged(today)
+    }
+
+    internal fun expectedManaged(today:Int):Int? {
         val age = today.toLong() - day
         if (day < 0 || age !in 0..MAX_AGE_DAYS) return null
         val total = now.sum()

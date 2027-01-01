@@ -1,0 +1,95 @@
+package com.hfreebuds.app
+
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import kotlin.random.Random
+import java.lang.management.ManagementFactory
+
+class NativeReportDomainTest {
+    private fun requireNative(){
+        if(java.lang.Boolean.getBoolean("n2k02.native.required"))assertTrue(NativeApp.AVAILABLE)
+        else assumeTrue(NativeApp.AVAILABLE)
+    }
+    @Test fun batteryFoldExactForPartialAndMalformedReports() {
+        requireNative()
+        val rng=Random(773)
+        var old=Battery()
+        repeat(12000){
+            fun bytes():ByteArray?=if(rng.nextBoolean()) null else rng.nextBytes(rng.nextInt(7))
+            val g=bytes();val l=bytes();val c=bytes();val tws=rng.nextBoolean()
+            val expected=mergeBatteryManaged(old,g,l,c,tws)
+            val native=BatteryReportDecoder.mergeNative(old,g,l,c,tws)
+            assertEquals(expected,native)
+            assertEquals(expected,mergeBattery(old,g,l,c,tws))
+            old=expected
+        }
+        assertNull(BatteryReportDecoder.mergeNative(Battery(left=-5),null,null,null,false))
+        assertEquals(-1L,NativeApp.mergeBatteryNative(511,0,-1,0))
+        assertEquals(-1L,NativeApp.mergeBatteryNative(0,-1,-1,8))
+    }
+
+    @Test fun numericReportSignedAndMissingSemantics() {
+        requireNative()
+        for (kind in 1..3) for(a in listOf(-129,-128,-1,0,127)) for(b in listOf(-129,-1,2)) for(c in listOf(-129,-1,127)){
+            val params=linkedMapOf<Int,ByteArray>()
+            for((k,v) in listOf(1 to a,2 to b,4 to c))if(v!=-129)params[k]=byteArrayOf(v.toByte())
+            val p=HuaweiPacket(Cmd.DOUBLE_TAP_READ,params)
+            val expected=if(a==-129&&b==-129&&(kind!=1||c==-129))null
+                else Gesture(a.takeUnless{it==-129},b.takeUnless{it==-129},c.takeUnless{it==-129||kind==3})
+            assertEquals(expected,decodeGesture(p,kind))
+        }
+        assertEquals(-1,NativeApp.numericReportNative(0,-129,0,0))
+    }
+
+    @Test fun completeSmartTurnTracesMatchManagedConsentAndManualPicks() {
+        requireNative()
+        val rng=Random(909)
+        var time=0L
+        val a=SmartNoiseTurn(false){time}
+        val b=SmartNoiseTurn{time}
+        val addresses=listOf("AA:AA:AA:AA:AA:AA","BB:BB:BB:BB:BB:BB","bb:bb:bb:bb:bb:bb")
+        repeat(6000){
+            time+=rng.nextLong(0,60000)
+            val address=addresses[rng.nextInt(addresses.size)]
+            val mode=rng.nextInt(3)
+            when(rng.nextInt(7)){
+                0->{a.expect(address,mode);b.expect(address,mode)}
+                1->{a.reported(address,mode);b.reported(address,mode)}
+                2->{a.personChose(address);b.personChose(address)}
+                3->{val allowed=rng.nextBoolean();assertEquals(a.claim(address){allowed},b.claim(address){allowed})}
+                4->{a.end();b.end()}
+                5->{a.expect(address);b.expect(address)}
+                6->assertEquals(a.stillClaimed(address),b.stillClaimed(address))
+            }
+            for(addr in addresses){
+                assertEquals(a.isOpen(addr),b.isOpen(addr));assertEquals(a.stillClaimed(addr),b.stillClaimed(addr))
+            }
+        }
+        for(day in 0..28){
+            val state=NoiseHabit(day=day,now=listOf(3.0f,0.0f,0.0f))
+            assertEquals(state.expectedManaged(day+28),state.expected(day+28))
+            assertEquals(state.expectedManaged(day+29),state.expected(day+29))
+        }
+    }
+
+    @Test fun batteryFoldHostBenchmarkIncludingPackingAndJni() {
+        requireNative()
+        val old=Battery(44,55,66,77,true,false,false)
+        val l=byteArrayOf(80,90,40);val c=byteArrayOf(1,0,1)
+        val cpu=ManagementFactory.getThreadMXBean();val alloc=cpu as? com.sun.management.ThreadMXBean
+        fun run(native:Boolean):Triple<Long,Long,Int>{
+            var sum=0
+            val t=cpu.currentThreadCpuTime;val m=alloc?.currentThreadAllocatedBytes?:-1
+            repeat(50000){
+                val n=if(native)BatteryReportDecoder.mergeNative(old,null,l,c,true)!! else mergeBatteryManaged(old,null,l,c,true)
+                sum+=n.left?:0
+            }
+            return Triple((cpu.currentThreadCpuTime-t)/50000,((alloc?.currentThreadAllocatedBytes?:-1)-m)/50000,sum)
+        }
+        run(false);run(true)
+        val a=run(false);val b=run(true)
+        assertEquals(a.third,b.third)
+        println("BATTERY_FOLD_HOST_BENCH Kotlin CPU ns/op=${a.first}, JVM B/op=${a.second}; Rust JNI CPU ns/op=${b.first}, JVM B/op=${b.second}; no hardware gain claim")
+    }
+}

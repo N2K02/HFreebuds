@@ -11,4 +11,9 @@ public final class NativeApp {
     public static native int[] indexTlvs(byte[] frame);
     public static native int scanPackets(byte[] input, int used, int[] packetWords);
     public static native int scanFrames(byte[] input, int used, int[] offsetsAndSizes);
+
+    public static native long mergeBatteryNative(long old,int global,int levels,int charging);
+    public static native int numericReportNative(int kind,int a,int b,int c);
+    public static native int smartTurnNative(int op,int flags,int seen,int mode,long now,long until,long chosenAt);
+    public static native int expectedHabitNative(int day,int today,float a,float b,float c);
 }

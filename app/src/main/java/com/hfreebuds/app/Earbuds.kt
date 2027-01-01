@@ -395,7 +395,7 @@ object Earbuds {
 
     // ---------------------------------------------------------------- smart noise control
 
-    private val smartNoise = SmartNoiseTurn(SystemClock::elapsedRealtime)
+    private val smartNoise = SmartNoiseTurn(now=SystemClock::elapsedRealtime)
 
     /** The earbuds have just connected: their usual mode may be set once. */
     fun expectSmartNoise(address: String) {
@@ -501,11 +501,11 @@ object Earbuds {
             Cmd.TRIPLE_TAP_READ -> parseTapReport(p)?.let { report ->
                 _state.update { it.copy(tripleTap = report.gesture, tripleTapOptions = report.options ?: it.tripleTapOptions) }
             }
-            Cmd.LONG_TAP_READ -> if (p.byte(1) != null || p.byte(2) != null) {
-                _state.update { it.copy(longTap = Gesture(p.byte(1), p.byte(2), p.byte(4))) }
+            Cmd.LONG_TAP_READ -> decodeGesture(p,2)?.let { gesture ->
+                _state.update { it.copy(longTap=gesture) }
             }
-            Cmd.LONG_TAP_ANC_READ -> if (p.byte(1) != null || p.byte(2) != null) {
-                _state.update { it.copy(longTapAnc = Gesture(p.byte(1), p.byte(2))) }
+            Cmd.LONG_TAP_ANC_READ -> decodeGesture(p,3)?.let { gesture ->
+                _state.update { it.copy(longTapAnc=gesture) }
             }
             Cmd.SWIPE_READ -> p.byte(1)?.let { v -> _state.update { it.copy(swipe = v) } }
             Cmd.LANGUAGE_READ -> p.params[3]?.takeIf { it.size > 1 }?.let { v ->

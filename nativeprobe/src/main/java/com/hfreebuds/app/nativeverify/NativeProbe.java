@@ -80,6 +80,26 @@ public final class NativeProbe extends Instrumentation {
         java.lang.reflect.Method complete=bridge.getMethod("completeFrame",byte[].class,int.class);
         byte[] damaged={0,0,0,0,0,0,1,2,9,0,0}; byte[] saved=damaged.clone();
         check(((Integer)complete.invoke(null,damaged,1))==-1&&java.util.Arrays.equals(saved,damaged),"outgoing malformed rejected unchanged");
+
+        Class<?> battery=Class.forName(TARGET+".Battery",true,bridge.getClassLoader());
+        Object old=battery.getConstructor(Integer.class,Integer.class,Integer.class,Integer.class,boolean.class,boolean.class,boolean.class)
+            .newInstance(44,55,66,77,true,false,false);
+        Class<?> decoder=Class.forName(TARGET+".BatteryReportDecoder",true,bridge.getClassLoader());
+        java.lang.reflect.Method merge=decoder.getMethod("mergeNative",battery,byte[].class,byte[].class,byte[].class,boolean.class);
+        Object folded=merge.invoke(null,old,null,new byte[]{0,80,40},new byte[]{1,1},true);
+        check(folded!=null&&battery.getMethod("getLeft").invoke(folded)==null,"production Rust unavailable part");
+        check(battery.getMethod("getRight").invoke(folded).equals(80)&&battery.getMethod("getGlobal").invoke(folded).equals(77),"production Rust retained previous level");
+        check(Boolean.TRUE.equals(battery.getMethod("getRightCharging").invoke(folded)),"production Rust charging flag");
+        java.lang.reflect.Method numeric=bridge.getMethod("numericReportNative",int.class,int.class,int.class,int.class);
+        check(((Integer)numeric.invoke(null,1,-129,-129,-1))==(128<<18),"signed gesture");
+        check(((Integer)numeric.invoke(null,2,-129,-129,-1))==-2,"missing long gesture");
+        java.lang.reflect.Method turn=bridge.getMethod("smartTurnNative",int.class,int.class,int.class,int.class,long.class,long.class,long.class);
+        check(((Integer)turn.invoke(null,0,4,-1,-1,30000L,0L,0L))==1,"recent manual pick wins");
+        check(((Integer)turn.invoke(null,2,1,-1,-1,10L,100L,0L))==1,"revoked consent clears");
+        check(((Integer)turn.invoke(null,2,9,-1,-1,10L,100L,0L))==5,"one permitted claim");
+        java.lang.reflect.Method expected=bridge.getMethod("expectedHabitNative",int.class,int.class,float.class,float.class,float.class);
+        check(((Integer)expected.invoke(null,0,28,3f,0f,0f))==0,"habit selects learned mode");
+        check(((Integer)expected.invoke(null,0,29,3f,0f,0f))==-1,"stale habit rejected");
         java.lang.reflect.Method learn=bridge.getMethod("learnNoiseHabit",int.class,int.class,int.class,float[].class);
         float[] state=new float[6];
         check(((Integer)learn.invoke(null,-1,100,1,state))==0&&state[4]==1f,"habit native first vote");

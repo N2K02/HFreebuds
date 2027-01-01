@@ -69,3 +69,20 @@ JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_completeFrame(JNIEnv *en
     (*env)->SetByteArrayRegion(env,frame,n-2,2,input+n-2);
     return (*env)->ExceptionCheck(env)?-1:0;
 }
+
+extern int64_t merge_battery_report(int64_t,int32_t,int32_t,int32_t);
+JNIEXPORT jlong JNICALL Java_com_hfreebuds_app_NativeApp_mergeBatteryNative(JNIEnv *env,jclass cls,jlong old,jint global,jint levels,jint charging){
+    (void)env;(void)cls;return merge_battery_report(old,global,levels,charging);
+}
+extern int32_t decode_numeric_report(int32_t,int32_t,int32_t,int32_t);
+JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_numericReportNative(JNIEnv *env,jclass cls,jint kind,jint a,jint b,jint c){
+    (void)env;(void)cls;return decode_numeric_report(kind,a,b,c);
+}
+extern int32_t smart_turn_policy(int32_t,int32_t,int32_t,int32_t,int64_t,int64_t,int64_t);
+JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_smartTurnNative(JNIEnv *env,jclass cls,jint op,jint flags,jint seen,jint mode,jlong now,jlong until,jlong chosenAt){
+    (void)env;(void)cls;return smart_turn_policy(op,flags,seen,mode,now,until,chosenAt);
+}
+extern int32_t expected_noise_habit(int32_t,int32_t,float,float,float);
+JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_expectedHabitNative(JNIEnv *env,jclass cls,jint day,jint today,jfloat a,jfloat b,jfloat c){
+    (void)env;(void)cls;return expected_noise_habit(day,today,a,b,c);
+}

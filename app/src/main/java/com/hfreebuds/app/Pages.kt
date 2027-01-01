@@ -90,11 +90,7 @@ import kotlinx.coroutines.launch
 /** A free-standing rounded panel for content that isn't a list row. */
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        
-        modifier = modifier.fillMaxWidth(),
-    ) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() } }
+    dev.n2k02.theme.N2K02DashboardPanel(modifier.fillMaxWidth()) { content() }
 }
 
 private class DialogSpec(val title: String, val options: List<Option>, val selected: Int?, val onSelect: (Int) -> Unit)

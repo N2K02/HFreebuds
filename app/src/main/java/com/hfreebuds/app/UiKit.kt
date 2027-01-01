@@ -1,5 +1,6 @@
 package com.hfreebuds.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -252,10 +253,10 @@ fun RadioItem(
 }
 
 @Composable
-fun IconBadge(icon: ImageVector, modifier: Modifier = Modifier, size: Int = 40) {
+fun IconBadge(icon: ImageVector, modifier: Modifier = Modifier, size: Int = 40, rounded: Boolean = false) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+        modifier = modifier.size(size.dp).clip(if (rounded) RoundedCornerShape(12.dp) else CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
     ) {
         Icon(icon, null, Modifier.size((size * 0.55f).dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
     }
@@ -265,20 +266,21 @@ fun IconBadge(icon: ImageVector, modifier: Modifier = Modifier, size: Int = 40) 
 @Composable
 fun Tile(title: String, icon: ImageVector, modifier: Modifier = Modifier, subtitle: String? = null, updateStatus: dev.n2k02.updater.UpdateStatus? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(28.dp),
-        modifier = modifier.alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(28.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(24.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp).heightIn(min = 40.dp),
+            modifier = Modifier.padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp).heightIn(min = 48.dp),
         ) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 subtitle?.let { Note(it) }
             }
             updateStatus?.let { dev.n2k02.updater.N2K02UpdateBadge(it) }
-            IconBadge(icon, size = 36)
+            IconBadge(icon, size = 36, rounded = true)
         }
     }
 }

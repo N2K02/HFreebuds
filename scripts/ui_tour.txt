@@ -4,10 +4,11 @@ shot 1-permission
 shell pm grant com.hfreebuds.app android.permission.BLUETOOTH_CONNECT
 launch
 expect Choose earbuds
+expect Quit
+expect Choose your earbuds
 absent Allow Bluetooth
 shot 2-home
-tap Find Device
-expect Connect your earbuds
+tap_to Find Device|Choose your earbuds|Connect your earbuds
 shot 3-find-device
 back_to Back|Choose earbuds
 tap About

@@ -46,8 +46,3 @@ internal fun mergeBattery(
         caseCharging = flag(2, old.caseCharging),
     )
 }
-
-internal const val LOW_BATTERY_PERCENT = 20
-
-/** Low and not on charge: the only state worth a warning color. */
-internal fun batteryIsLow(level: Int?, charging: Boolean) = level != null && level <= LOW_BATTERY_PERCENT && !charging

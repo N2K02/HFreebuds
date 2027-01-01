@@ -1,10 +1,11 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-298 -->
+<!-- Compared with: experimental-pr-58-run-300 -->
 
-- Improved: The Rust Bluetooth receiver indexes parameters during frame traversal, without an intermediate frame table.
-- Added: Regression coverage for fragmented, malformed and duplicate-parameter frames.
+- Improved: Rust Bluetooth decoding writes compact parameter records directly, removing a second temporary indexing table.
+- Added: Regression coverage for partially malformed parameter records and subsequent valid frames.
+- Changed: Emulator startup checks are optional for experimental APK builds.
 
 ## Stable
 <!-- Compared with: v7.8 -->

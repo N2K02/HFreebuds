@@ -88,8 +88,8 @@ fn learn_habit(day:i32,today:i32,mode:i32,v:&mut [f32])->bool {
 
 // Index the validated TLVs of a single complete frame. Preserve LinkedHashMap's
 // first-insertion order and last value for duplicate parameter types. No heap.
-fn index_tlvs(frame: &[u8], out: &mut [i32]) -> Option<usize> {
-    if frame.len() < 8 || frame.len() > MAX || out.len() != 768 || frame[0] != 0x5a
+fn visit_tlvs(frame: &[u8], mut write: impl FnMut(usize, usize, usize, usize) -> Option<()>) -> Option<usize> {
+    if frame.len() < 8 || frame.len() > MAX || frame[0] != 0x5a
         || body(frame, 0) != Some(frame.len()) {
         return None;
     }
@@ -109,12 +109,18 @@ fn index_tlvs(frame: &[u8], out: &mut [i32]) -> Option<usize> {
             count += 1;
             s
         } else { seen[typ] as usize };
-        out[slot*3] = typ as i32;
-        out[slot*3+1] = start as i32;
-        out[slot*3+2] = len as i32;
+        write(slot, typ, start, len)?;
         cursor = start + len;
     }
     Some(count)
+}
+
+fn index_tlvs(frame: &[u8], out: &mut [i32]) -> Option<usize> {
+    if out.len() != 768 { return None; }
+    visit_tlvs(frame, |slot, typ, start, len| {
+        out.get_mut(slot*3..slot*3+3)?.copy_from_slice(&[typ as i32, start as i32, len as i32]);
+        Some(())
+    })
 }
 
 // SAFETY: C supplies exclusive bounded output storage and a separate valid frame;
@@ -188,19 +194,21 @@ const PACKET_WORDS:usize=2052;
 fn scan_packets(b:&[u8],out:&mut[i32])->Option<i32>{
     if b.len()>MAX||out.len()!=PACKET_WORDS{return None;}
     let mut cursor=0usize;
-    let mut params=[0i32;768];
     let consumed=visit_frames(b,|start,size|{
-        let Some(count)=index_tlvs(b.get(start..start+size)?,&mut params) else{return Some(());};
-        if cursor+3+count>out.len(){return None;}
-        out[cursor]=start as i32;
-        out[cursor+1]=size as i32;
-        out[cursor+2]=count as i32;
-        cursor+=3;
-        for p in params[..3*count].chunks_exact(3){
-            let offset=start+p[1] as usize;
-            out[cursor]=((offset as i32)<<16)|(p[0]<<8)|p[2];
-            cursor+=1;
-        }
+        let header=cursor;
+        // A frame has at most (size-8)/2 distinct parameters. Reserve
+        // its worst-case footprint before writing; no partial output is
+        // committed for malformed TLVs. The next valid frame overwrites it.
+        let max_words=3+(size-8)/2;
+        if max_words>out.len()-header{return None;}
+        let Some(count)=visit_tlvs(b.get(start..start+size)?,|slot,typ,offset,len|{
+            *out.get_mut(header+3+slot)?=(((start+offset) as i32)<<16)|((typ as i32)<<8)|(len as i32);
+            Some(())
+        }) else{return Some(());};
+        out[header]=start as i32;
+        out[header+1]=size as i32;
+        out[header+2]=count as i32;
+        cursor=header+3+count;
         Some(())
     })?;
     Some(((cursor as i32)<<16)|consumed as i32)
@@ -260,6 +268,17 @@ mod packet_batch_tests{
             assert_eq!(packed>>16,expected.len() as i32);
             assert_eq!(&out[..expected.len()],expected.as_slice());
         }
+    }
+    #[test]fn malformed_partial_index_does_not_commit_or_leak_into_next_frame(){
+        let bad=make(0x0108,&[1,1,7,2,0,3,4,9]);
+        let good=make(0x2b04,&[5,1,8,5,0]);
+        let mut bytes=bad.clone();bytes.extend(&good);
+        let mut out=[-1;PACKET_WORDS];
+        assert_eq!(scan_packets(&bytes,&mut out),Some((4<<16)|bytes.len() as i32));
+        assert_eq!(&out[..4],&[bad.len() as i32,good.len() as i32,1,
+            (((bad.len()+11) as i32)<<16)|(5<<8)]);
+        let mut only_bad=[-1;PACKET_WORDS];
+        assert_eq!(scan_packets(&bad,&mut only_bad),Some(bad.len() as i32));
     }
     #[test]fn maximum_zero_length_packet_batch_fits(){
         let frame=make(0x0108,&[]);

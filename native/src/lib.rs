@@ -401,3 +401,28 @@ mod report_domain_tests {
         assert_eq!(expected_noise_habit(0,0,f32::NAN,0.0,0.0),-2);
     }
 }
+
+// One compact diagnosis at RFCOMM termination. No identities, lengths,
+// contents or exception text leave the platform adapter.
+#[unsafe(no_mangle)]
+pub extern "C" fn link_end_status(bytes_seen: u8, packets_seen: u8, io_error: u8) -> i32 {
+    match (bytes_seen, packets_seen, io_error) {
+        (0, 0, 0..=1) => 1,
+        (1, 0, 0..=1) => 2,
+        (1, 1, 0) => 3,
+        (1, 1, 1) => 4,
+        _ => 0,
+    }
+}
+
+#[test]
+fn distinguish_empty_incomplete_and_live_link_termination() {
+    for failed in [0, 1] {
+        assert_eq!(link_end_status(0, 0, failed), 1);
+        assert_eq!(link_end_status(1, 0, failed), 2);
+        assert_eq!(link_end_status(0, 1, failed), 0);
+    }
+    assert_eq!(link_end_status(1, 1, 0), 3);
+    assert_eq!(link_end_status(1, 1, 1), 4);
+    assert_eq!(link_end_status(1, 1, 2), 0);
+}

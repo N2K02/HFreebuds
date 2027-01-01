@@ -86,3 +86,10 @@ extern int32_t expected_noise_habit(int32_t,int32_t,float,float,float);
 JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_expectedHabitNative(JNIEnv *env,jclass cls,jint day,jint today,jfloat a,jfloat b,jfloat c){
     (void)env;(void)cls;return expected_noise_habit(day,today,a,b,c);
 }
+
+extern int32_t link_end_status(uint8_t, uint8_t, uint8_t);
+JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_linkEndNative(
+    JNIEnv *env, jclass cls, jboolean bytes, jboolean packets, jboolean failed) {
+    (void)env; (void)cls;
+    return link_end_status(bytes, packets, failed);
+}

@@ -255,13 +255,18 @@ object Earbuds {
 
     private fun readLoop(sock: BluetoothSocket) {
         val reader = FrameReader()
+        var received = false
+        var decoded = false
+        var failed = false
         val buf = ByteArray(1024)
         try {
             val input = sock.inputStream
             while (scope.isActive) {
                 val n = input.read(buf)
                 if (n < 0) break
+                if (n > 0) received = true
                 for (pkt in reader.feedPackets(buf, n)) {
+                    decoded = true
                     synchronized(connectionLock) {
                         if (socket !== sock) return
                         // Raw packet formatting/redaction is expensive under bursty Bluetooth traffic.
@@ -272,7 +277,7 @@ object Earbuds {
                 }
             }
         } catch (e: IOException) {
-            log("Link closed: ${e.message}")
+            failed = true
         }
         synchronized(connectionLock) {
             if (socket === sock) {
@@ -281,8 +286,18 @@ object Earbuds {
                 waiting.cancelSession(sock)
                 runCatching { sock.close() }
                 _state.update { it.copy(link = Link.DISCONNECTED, hdCalls = null, hdCallsPending = false, error = "The earbuds disconnected.") }
-            }
+            } else return
         }
+        val status = try {
+            if (NativeApp.AVAILABLE) NativeApp.linkEndNative(received, decoded, failed) else 0
+        } catch (_: LinkageError) { 0 } catch (_: SecurityException) { 0 }
+        log(when (status) {
+            1 -> "RFCOMM closed before receiving bytes"
+            2 -> "RFCOMM closed without a complete decoded packet"
+            3 -> "RFCOMM end of stream after valid traffic"
+            4 -> "RFCOMM read failed after valid traffic"
+            else -> "RFCOMM disconnected"
+        })
     }
 
     private fun sessionTarget(expectedAddress: String? = null): BluetoothSocket? {

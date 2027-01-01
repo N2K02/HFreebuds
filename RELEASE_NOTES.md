@@ -1,10 +1,9 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-291 -->
+<!-- Compared with: experimental-pr-58-run-293 -->
 
-- Improved: Controls and page colors follow Android's current system theme, with neutral dark cards and the existing tile layout.
-- Improved: Shared verified APK updater; installation remains manual to protect Bluetooth and Find Device sessions.
+- Improved: Update status cards now use neutral surfaces while action buttons follow Android’s system accent.
 
 ## Stable
 <!-- Compared with: v7.8 -->

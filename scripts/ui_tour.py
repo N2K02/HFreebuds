@@ -113,6 +113,34 @@ def scroll():
     time.sleep(1)
 
 
+def assert_neutral_updater_panel():
+    titles={"Check for updates","Checking for updates","You're up to date","New update available",
+            "Downloading update","Ready to install","Installation permission needed","Update needs attention"}
+    def visible_titles():
+        return [n for n in nodes() if n.get("text","") in titles]
+    candidates=visible_titles()
+    # The Experimental switch may have scrolled the status card out of view.
+    # Bring the original card back into the viewport, never accept a global fill.
+    for _ in range(3):
+        if candidates: break
+        frame=adb("exec-out","screencap",binary=True)
+        width,height=struct.unpack_from("<II",frame)
+        adb("shell","input","swipe",str(width//2),str(height//3),
+            str(width//2),str(height*3//4),"300")
+        time.sleep(1)
+        candidates=visible_titles()
+    data=adb("exec-out","screencap",binary=True);w,h=struct.unpack_from("<II",data);raw=data[-w*h*4:]
+    for node in candidates:
+        a,b,c,d=map(int,re.findall(r"\d+",node.get("bounds","")))
+        if not (0<=a<c<=w and 0<=b<d<=h): continue
+        count=sum(raw[(y*w+x)*4:(y*w+x)*4+3]==bytes((37,37,37))
+                  for y in range(b,d) for x in range(a,c))
+        if count >= (c-a)*(d-b)*.20:
+            print(f"Actual updater panel neutral #252525: {node.get('text')} {count} pixels")
+            return
+    raise SystemExit("Actual dark updater status panel is not the neutral host raised surface")
+
+
 def system_palettes(out):
     """Check actual painted Android primary roles with both wallpaper seeds;
     Home keeps its tile navigation so there is no synthetic selected nav."""
@@ -144,7 +172,9 @@ def system_palettes(out):
     try:
         adb("shell", "cmd uimode night yes")
         a = capture("dark","006E3C",None,"system-dark-a")
+        assert_neutral_updater_panel()
         capture("dark","B3261E",a,"system-dark-b")
+        assert_neutral_updater_panel()
         adb("shell", "cmd uimode night no")
         b = capture("light","B3261E",None,"system-light-b")
         capture("light","006E3C",b,"system-light-a")

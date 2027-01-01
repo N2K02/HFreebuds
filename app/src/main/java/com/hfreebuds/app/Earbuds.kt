@@ -291,13 +291,14 @@ object Earbuds {
         val status = try {
             if (NativeApp.AVAILABLE) NativeApp.linkEndNative(received, decoded, failed) else 0
         } catch (_: LinkageError) { 0 } catch (_: SecurityException) { 0 }
-        log(when (status) {
+        val reason = when (status) {
             1 -> "RFCOMM closed before receiving bytes"
             2 -> "RFCOMM closed without a complete decoded packet"
             3 -> "RFCOMM end of stream after valid traffic"
             4 -> "RFCOMM read failed after valid traffic"
             else -> "RFCOMM disconnected"
-        })
+        }
+        log("Link closed: $reason")
     }
 
     private fun sessionTarget(expectedAddress: String? = null): BluetoothSocket? {

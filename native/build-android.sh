@@ -41,7 +41,7 @@ for entry in "arm64-v8a:aarch64-linux-android:aarch64-linux-android" "armeabi-v7
    -o "$output/$abi/libn2k02_app_native.so"
  "$bin/llvm-strip" --strip-unneeded "$output/$abi/libn2k02_app_native.so"
  "$bin/llvm-nm" -D "$output/$abi/libn2k02_app_native.so" | grep 'Java_com_hfreebuds_app_NativeApp_completeFrame$'
- for symbol in mergeBatteryNative numericReportNative smartTurnNative expectedHabitNative generateChirpNative; do
+ for symbol in mergeBatteryNative numericReportNative smartTurnNative expectedHabitNative generateChirpNative matchProfileNative; do
     "$bin/llvm-nm" -D "$output/$abi/libn2k02_app_native.so" | grep "Java_com_hfreebuds_app_NativeApp_${symbol}$"
  done
  "$bin/llvm-readelf" -lW "$output/$abi/libn2k02_app_native.so" | awk '$1=="LOAD" { seen++; if ($NF!="0x4000" && $NF!="0x10000") bad=1 } END { exit(!seen || bad) }'

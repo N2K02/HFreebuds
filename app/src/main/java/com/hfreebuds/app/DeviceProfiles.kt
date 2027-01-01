@@ -164,10 +164,21 @@ data class DeviceProfile(
         )
 
         /** Best match for a Bluetooth name: the longest matching key wins ("freebuds5i" over "freebuds5"). */
-        fun forName(btName: String?): DeviceProfile {
-            val n = btName.orEmpty().lowercase().filter { it.isLetterOrDigit() }
-            return all.flatMap { p -> p.keys.map { k -> k to p } }
-                .filter { (k, _) -> n.contains(k) }
+        private val keyProfiles by lazy { all.flatMap { p -> p.keys.map { k -> k to p } } }
+        private val packedKeys by lazy { keyProfiles.joinToString("|") { it.first } }
+
+        fun forName(btName: String?): DeviceProfile = forName(btName,true)
+
+        internal fun forName(btName:String?,allowNative:Boolean):DeviceProfile {
+            val name=btName.orEmpty()
+            if(allowNative&&NativeApp.AVAILABLE&&name.length<=256){
+                val index=try{NativeApp.matchProfileNative(name,packedKeys)}
+                    catch(_:LinkageError){-2} catch(_:SecurityException){-2}
+                if(index in keyProfiles.indices)return keyProfiles[index].second
+                if(index==-1)return generic(btName?:"Huawei earbuds")
+            }
+            val n = name.lowercase().filter { it.isLetterOrDigit() }
+            return keyProfiles.filter { (k, _) -> n.contains(k) }
                 .maxByOrNull { it.first.length }?.second
                 ?: generic(btName ?: "Huawei earbuds")
         }

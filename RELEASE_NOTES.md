@@ -1,9 +1,9 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-294 -->
+<!-- Compared with: experimental-pr-58-run-295 -->
 
-- Changed: Find My Earbuds generates its existing stereo chirp in bounded Rust PCM batches, retaining the same volume and selected-device routing safeguards.
+- Changed: Earbud model recognition uses bounded Rust matching against the existing device catalog, preserving longest-match selection and Unicode compatibility.
 
 ## Stable
 <!-- Compared with: v7.8 -->

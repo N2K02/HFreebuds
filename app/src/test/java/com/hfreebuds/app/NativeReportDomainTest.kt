@@ -73,6 +73,35 @@ class NativeReportDomainTest {
         }
     }
 
+    @Test fun modelRecognitionMatchesManagedCatalog(){
+        requireNative()
+        val rng=Random(272)
+        val keys=DeviceProfile.all.flatMap{it.keys}
+        val packed=keys.joinToString("|")
+        repeat(2000){i->
+            val key=keys[rng.nextInt(keys.size)]
+            val decorated=key.map{if(rng.nextBoolean())it.uppercaseChar()else it}
+                .joinToString(if(i%3==0)" -" else "")
+            val name=when(i%5){
+                0->"HUAWEI $decorated"
+                1->"$decorated ${keys[rng.nextInt(keys.size)]}"
+                2->"unknown $i"
+                3->"HONOR $decorated"
+                else->decorated
+            }
+            val normalized=name.lowercase().filter{it.isLetterOrDigit()}
+            val expected=keys.indices.filter{normalized.contains(keys[it])}.maxByOrNull{keys[it].length}?:-1
+            assertEquals(expected,NativeApp.matchProfileNative(name,packed))
+            assertEquals(DeviceProfile.forName(name,false),DeviceProfile.forName(name))
+        }
+        for(name in listOf(null,"É FreeBuds 5i","FreeBuds 5i\uD800","x".repeat(257)+"freebuds5")){
+            assertEquals(DeviceProfile.forName(name,false),DeviceProfile.forName(name))
+        }
+        assertEquals(-2,NativeApp.matchProfileNative("é",packed))
+        assertEquals(-2,NativeApp.matchProfileNative("freebuds5","freebuds5||freebuds5i"))
+        assertEquals(-2,NativeApp.matchProfileNative("a".repeat(257),packed))
+    }
+
     @Test fun chirpNativeMatchesManagedStereoAndSilence(){
         requireNative()
         val managed=ShortArray(882);val actual=ShortArray(882)

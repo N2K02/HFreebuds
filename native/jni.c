@@ -107,3 +107,19 @@ JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_generateChirpNative(
     (*env)->SetShortArrayRegion(env,out,0,882,samples);
     return (*env)->ExceptionCheck(env)?-1:0;
 }
+
+
+extern int32_t match_profile_key(const uint16_t*,size_t,const uint16_t*,size_t);
+JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_matchProfileNative(
+    JNIEnv*env,jclass cls,jstring name,jstring keys){
+    (void)cls;
+    if(!name||!keys)return -2;
+    jsize n=(*env)->GetStringLength(env,name),k=(*env)->GetStringLength(env,keys);
+    if(n<0||n>256||k<1||k>4096)return -2;
+    jchar text[256],catalog[4096];
+    if(n)(*env)->GetStringRegion(env,name,0,n,text);
+    if((*env)->ExceptionCheck(env))return -2;
+    (*env)->GetStringRegion(env,keys,0,k,catalog);
+    if((*env)->ExceptionCheck(env))return -2;
+    return match_profile_key((const uint16_t*)text,(size_t)n,(const uint16_t*)catalog,(size_t)k);
+}

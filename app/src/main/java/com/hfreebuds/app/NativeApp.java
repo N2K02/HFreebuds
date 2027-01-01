@@ -17,5 +17,6 @@ public final class NativeApp {
     public static native int smartTurnNative(int op,int flags,int seen,int mode,long now,long until,long chosenAt);
     public static native int expectedHabitNative(int day,int today,float a,float b,float c);
     public static native int linkEndNative(boolean bytes, boolean packets, boolean failed);
+    public static native int matchProfileNative(String name,String keys);
     public static native int generateChirpNative(short[] out,long start,int side,float gain);
 }

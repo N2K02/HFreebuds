@@ -491,3 +491,57 @@ mod chirp_tests{
         assert!(!chirp_block(&mut out[..881],0,2,0.35));
     }
 }
+
+
+// Match the existing model catalog in insertion order, longest key wins.
+// ASCII normalization matches the JVM; non-ASCII names deliberately fall back.
+// Returns key index, -1 for no match, -2 for unsupported or invalid input.
+fn profile_key(name:&[u16],keys:&[u16])->i32{
+    if name.len()>256 || keys.is_empty() || keys.len()>4096 ||
+        name.iter().any(|&c|c>127) {return -2;}
+    let mut normalized=[0u16;256];
+    let mut n=0;
+    for &c in name {
+        if (c as u8).is_ascii_alphanumeric(){
+            normalized[n]=(c as u8).to_ascii_lowercase() as u16;n+=1;
+        }
+    }
+    let mut best=-1;
+    let mut length=0;
+    for (i,k) in keys.split(|&c|c==124).enumerate(){
+        if i>=128 || k.is_empty() || k.len()>128 ||
+            k.iter().any(|&c|!matches!(c,48..=57|97..=122)){return -2;}
+        if k.len()>length && normalized[..n].windows(k.len()).any(|w|w==k){
+            best=i as i32;length=k.len();
+        }
+    }
+    best
+}
+
+/// SAFETY: both pointers are synchronous JNI borrows of initialized UTF-16.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn match_profile_key(name:*const u16,n:usize,keys:*const u16,k:usize)->i32{
+    if name.is_null()||keys.is_null()||!name.is_aligned()||!keys.is_aligned()||n>256||k>4096{return -2;}
+    profile_key(unsafe{core::slice::from_raw_parts(name,n)},unsafe{core::slice::from_raw_parts(keys,k)})
+}
+#[cfg(test)]
+mod profile_tests{
+    use super::*;
+    fn check(name:&str,keys:&str)->i32{
+        profile_key(&name.encode_utf16().collect::<Vec<_>>(),&keys.encode_utf16().collect::<Vec<_>>())
+    }
+    #[test]fn longest_and_first_tie(){
+        assert_eq!(check("HUAWEI Free-Buds 5i","freebuds5|freebuds5i|freebuds5i"),1);
+        assert_eq!(check("FREE BUDS PRO 4","freebudspro|freebudspro4"),1);
+        assert_eq!(check("foo bar","bar|foo"),0);
+        assert_eq!(check("Unknown","freebuds5"),-1);
+        assert_eq!(check("","freebuds5"),-1);
+    }
+    #[test]fn unsupported_and_invalid(){
+        for keys in ["","a||b","a|","A","a-","a|é"]{assert_eq!(check("a",keys),-2);}
+        assert_eq!(check("Ｆreebuds","freebuds"),-2);
+        assert_eq!(check(&"a".repeat(257),"a"),-2);
+        assert_eq!(check("a",&["a";129].join("|")),-2);
+        assert_eq!(check("a",&"a".repeat(129)),-2);
+    }
+}

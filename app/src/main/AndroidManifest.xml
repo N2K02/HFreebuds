@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Talk to the paired earbuds (Android calls it "Nearby devices") -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -7,6 +8,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Installs its own updates (Android asks the user first) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Manual-only host: discard only new shared-updater auto-install
+         permissions/metadata until Bluetooth session admission is proven. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" tools:node="remove" />
 
     <uses-feature android:name="android.hardware.bluetooth" android:required="true" />
 
@@ -16,6 +22,9 @@
         android:label="HFreebuds"
         android:theme="@style/Theme.HFreebuds">
 
+
+        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" tools:node="remove" />
+        <provider android:name="rikka.shizuku.ShizukuProvider" tools:node="remove" />
 
         <activity
             android:name=".MainActivity"

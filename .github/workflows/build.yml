@@ -132,7 +132,7 @@ jobs:
           yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           chmod +x gradlew
           set -o pipefail
-          ./gradlew --no-daemon testDebugUnitTest assemble$BUILD_VARIANT assembleRelease -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX" 2>&1 | tee build.log || {
+          ./gradlew --no-daemon testDebugUnitTest assemble$BUILD_VARIANT assembleRelease :nativeprobe:assembleDebug -PnativeReleaseTest=true -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX" 2>&1 | tee build.log || {
             # One annotation with the full error text (GitHub caps annotations per step at 10).
             msg=$(grep -E '^e: |error:|What went wrong|Dependency .* requires|compileSdk|Android Gradle plugin' -A3 build.log | head -80 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
             echo "::error title=Build failed::$msg"
@@ -171,6 +171,13 @@ jobs:
             -alias smoke -keyalg RSA -keysize 2048 -validity 1 -dname CN=smoke
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/smoke.jks" --ks-pass pass:throwaway \
             --out smoke-release.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/smoke.jks" --ks-pass pass:throwaway \
+            --out smoke-probe.apk nativeprobe/build/outputs/apk/debug/nativeprobe-debug.apk
+          "$BT/apksigner" verify smoke-release.apk
+          "$BT/apksigner" verify smoke-probe.apk
+          if unzip -l smoke-probe.apk | grep -Eq 'libn2k02_app_native.so|libn2k02_updater_metadata.so'; then
+            echo "Probe must not contain target libraries"; exit 1
+          fi
 
       - name: Start the minified release and walk through its pages
         uses: reactivecircus/android-emulator-runner@v2

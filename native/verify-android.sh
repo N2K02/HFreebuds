@@ -31,5 +31,6 @@ adb logcat -d -s N2K02-NativeSmoke:I '*:S' > "$dir/native-marker.txt" || true
 cat "$dir/crash.txt"
 test "$status" = 0
 grep -F 'NATIVE_ASSERTIONS_PASSED' "$dir/results.txt"
+grep -F 'NATIVE_UPDATER_ASSERTIONS_PASSED' "$dir/results.txt"
 grep -F 'INSTRUMENTATION_CODE: -1' "$dir/results.txt"
 grep -F 'Native kernel loaded and validated' "$dir/native-marker.txt"

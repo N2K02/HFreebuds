@@ -32,14 +32,29 @@ public final class NativeProbe extends Instrumentation {
             check(bridge.getClassLoader()==loader,"target classloader");
             check(bridge.getField("AVAILABLE").getBoolean(null),"actual native library unavailable");
             verify(bridge);
+            verifyUpdater(loader);
             Log.i("N2K02-NativeSmoke","Native kernel loaded and validated");
-            result.putString("stream","\nNATIVE_ASSERTIONS_PASSED\n");
+            result.putString("stream","\nNATIVE_ASSERTIONS_PASSED\nNATIVE_UPDATER_ASSERTIONS_PASSED\n");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable failure){
             Log.e("N2K02-NativeSmoke","Native smoke failed",failure);
             result.putString("stream",Log.getStackTraceString(failure));
             finish(Activity.RESULT_CANCELED,result);
         }
+    }
+    // Same actual kept production JNI entry used by the signed app. The
+    // separate test APK includes no updater classes or native payload.
+    private static void verifyUpdater(ClassLoader loader) throws Exception {
+        Class<?> scanner=Class.forName("dev.n2k02.updater.NativeMetadataScanner",true,loader);
+        check(scanner.getClassLoader()==loader,"packaged updater scanner");
+        java.lang.reflect.Method scan=scanner.getDeclaredMethod("nativeScan",String.class,int.class,java.nio.ByteBuffer.class);
+        scan.setAccessible(true);
+        java.nio.ByteBuffer offsets=java.nio.ByteBuffer.allocateDirect(800).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        String feed="[{}, {\"prerelease\":true}]";
+        check((Integer)scan.invoke(null,feed,1,offsets)==2,"updater native array");
+        check(offsets.getInt(0)==1&&offsets.getInt(4)==3&&offsets.getInt(8)==5&&offsets.getInt(12)==feed.length()-1,"updater array offsets");
+        check((Integer)scan.invoke(null,"{\"stable\":true}",0,offsets)==0,"updater native object");
+        check((Integer)scan.invoke(null,"[{},]",1,offsets)<0,"updater malformed array rejected");
     }
     private static void verify(Class<?> bridge) throws Exception {
         byte[] body=new byte[]{0x5a,0,3,0,1,8};

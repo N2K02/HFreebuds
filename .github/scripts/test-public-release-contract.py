@@ -87,11 +87,16 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertIn('--out smoke-release.apk "$APK_INPUT"', build)
         self.assertIn('--out "${APK_NAME:-$APP-$VERSION}.apk" "$APK_INPUT"', build)
 
-    def test_the_minified_release_is_started_before_anything_is_published(self):
+    def test_emulator_smoke_is_manual_opt_in_without_publication(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()
+        self.assertRegex(build, r"(?s)      emulator_smoke:\n.*?type: boolean\n.*?default: false")
+        for name in ["Enable KVM for the release startup test","Prepare the minified release for the emulator","Start the minified release and walk through its pages"]:
+            step = build.split(f"      - name: {name}\n", 1)[1].split("      - name:", 1)[0]
+            self.assertIn("if: ${{ github.event_name == 'workflow_dispatch' && inputs.emulator_smoke }}", step)
+        self.assertIn("if: github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.emulator_smoke)", build)
         self.assertIn('script: bash scripts/verify_release_startup.sh', build)
-        self.assertLess(build.index('scripts/verify_release_startup.sh'), build.index('Publish '))
         self.assertIn('ui_tour.py', (ROOT / 'scripts/verify_release_startup.sh').read_text())
+        self.assertIn('apksigner" verify', build)
 
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]

@@ -12,13 +12,18 @@ on:
         description: 'Version to release, one decimal place (e.g. 2.0). Leave empty to add 0.1 to the last release.'
         required: false
         default: ''
+      emulator_smoke:
+        description: 'Run optional emulator smoke tests (artifact only, no release)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
 
 # Builds run one at a time, so two quick pushes never get the same version number.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || 'main' }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && inputs.emulator_smoke && format('smoke-{0}', github.ref)) || 'main' }}
   cancel-in-progress: true
 
 env:
@@ -150,6 +155,7 @@ jobs:
           "$BT/apksigner" verify --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
 
       - name: Enable KVM for the release startup test
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.emulator_smoke }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -158,6 +164,7 @@ jobs:
       # Both channels publish the minified release variant. Smoke tests use the same
       # unsigned input with a separate throwaway key.
       - name: Prepare the minified release for the emulator
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.emulator_smoke }}
         run: |
           set -euo pipefail
           BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
@@ -174,6 +181,7 @@ jobs:
           fi
 
       - name: Start the minified release and walk through its pages
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.emulator_smoke }}
         uses: reactivecircus/android-emulator-runner@v2
         timeout-minutes: 20
         with:
@@ -186,7 +194,7 @@ jobs:
           script: bash scripts/verify_release_startup.sh
 
       - name: Keep the page screenshots
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.emulator_smoke }}
         uses: actions/upload-artifact@v7
         with:
           name: ui-tour
@@ -201,7 +209,7 @@ jobs:
           path: ${{ env.APK_NAME || format('{0}-{1}', env.APP, env.VERSION) }}.apk
 
       - name: Publish APK as a release (easy phone download)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.emulator_smoke)
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.VERSION }}

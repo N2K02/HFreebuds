@@ -92,6 +92,17 @@ class TapToTests(unittest.TestCase):
             self.assertEqual(tap.call_count, 3)
 
 
+class ManualUpdaterResultTests(unittest.TestCase):
+    def test_successful_ui_result_and_unknown_failure(self):
+        import ui_tour as ui
+        with patch.object(ui, "nodes", return_value=[{"text": "New update available"}]), \
+             patch.object(ui.time, "monotonic", side_effect=[0, 1]):
+            self.assertEqual(ui.wait_updater_result(), "New update available")
+        with patch.object(ui, "nodes", return_value=[{"text": "Metadata parser error"}]), \
+             patch.object(ui.time, "monotonic", side_effect=[0, 1, 61]), patch.object(ui.time, "sleep"):
+            self.assertIsNone(ui.wait_updater_result())
+
+
 class UpdaterMarkerTests(unittest.TestCase):
     def test_actual_marker_required_with_bounded_polling(self):
         import ui_tour as ui

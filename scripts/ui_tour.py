@@ -64,6 +64,23 @@ def tap(node):
     time.sleep(1)
 
 
+UPDATER_SUCCESS_TITLES = {"You're up to date", "New update available"}
+
+
+def wait_updater_result(seconds=60):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        labels = [n.get("text", "") for n in nodes()]
+        for title in UPDATER_SUCCESS_TITLES:
+            if title in labels:
+                return title
+        outage = explicit_github_outage(labels)
+        if outage is not None:
+            return outage
+        time.sleep(2)
+    return None
+
+
 def wait_log(marker, seconds=45):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -254,21 +271,18 @@ def main():
             adb("shell", value, check=False)
         elif action == "wait_log":
             if not wait_log(value):
-                # One specific live metadata gate can encounter a documented
-                # external runner outage. Never accept unknown errors; actual
-                # signed native scanner assertions are required before the tour.
-                labels = [n.get("text", "") for n in nodes()]
-                external = explicit_github_outage(labels)
-                if value != "Rust metadata array scan active" or external is None:
-                    fail(f"log marker missing: {value}")
+                fail(f"log marker missing: {value}")
+        elif action == "updater_result":
+            result = wait_updater_result()
+            if result is None:
+                fail("Manual update check did not complete successfully")
+            if result not in UPDATER_SUCCESS_TITLES:
                 native = out / "native-signed.txt"
-                if not native.is_file() or "NATIVE_UPDATER_ASSERTIONS_PASSED" not in native.read_text():
-                    fail("external metadata outage without actual signed parser proof")
-                (out / "updater-external-unavailable.txt").write_text(external + "\n")
+                if not native.is_file() or "MANUAL_UPDATER_CORE_ASSERTIONS_PASSED" not in native.read_text():
+                    fail("external metadata outage without actual signed native core proof")
+                (out / "updater-external-unavailable.txt").write_text(result + "\n")
                 shot("updater-external-unavailable")
-                print("  GitHub external unavailable (signed native parser separately verified):", external, flush=True)
-            else:
-                print("  verified:", value, flush=True)
+            print("  verified update result:", result, flush=True)
         elif action == "wait":
             time.sleep(float(value))
         elif action == "system_palettes":

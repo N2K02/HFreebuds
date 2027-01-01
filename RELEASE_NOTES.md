@@ -1,11 +1,10 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-300 -->
+<!-- Compared with: experimental-pr-58-run-302 -->
 
-- Improved: Rust Bluetooth decoding writes compact parameter records directly, removing a second temporary indexing table.
-- Added: Regression coverage for partially malformed parameter records and subsequent valid frames.
-- Changed: Emulator startup checks are optional for experimental APK builds.
+- Improved: Verified manual-only shared updater removes obsolete privileged installation and metadata JNI code.
+- Improved: Updated full Rust NetworkCore retains official product-image networking.
 
 ## Stable
 <!-- Compared with: v7.8 -->

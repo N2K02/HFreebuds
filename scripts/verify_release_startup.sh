@@ -21,7 +21,7 @@ mkdir -p ui-tour
 adb shell am instrument -w -r -e expectedVersionName "$expected_name" -e expectedVersionCode "$expected_code" \
   com.hfreebuds.app.nativeverify/com.hfreebuds.app.nativeverify.NativeProbe | tee ui-tour/native-signed.txt
 grep -F 'NATIVE_ASSERTIONS_PASSED' ui-tour/native-signed.txt
-grep -F 'NATIVE_UPDATER_ASSERTIONS_PASSED' ui-tour/native-signed.txt
+grep -F 'MANUAL_UPDATER_CORE_ASSERTIONS_PASSED' ui-tour/native-signed.txt
 grep -F 'INSTRUMENTATION_CODE: -1' ui-tour/native-signed.txt
 for attempt in 1 2; do
   adb shell am force-stop "$PKG" || true
@@ -35,14 +35,9 @@ for attempt in 1 2; do
   fi
 done
 python3 scripts/ui_tour.py "$PKG" scripts/ui_tour.txt
-# A reachable GitHub endpoint must still exercise the actual UI array scanner.
-# The already-tested signed target parser is mandatory even if the disposable
-# runner reports one of the specific external failures below.
+# The signed native core probe and actual updater UI result are both required.
 if [[ -f ui-tour/updater-external-unavailable.txt ]]; then
-  grep -F 'NATIVE_UPDATER_ASSERTIONS_PASSED' ui-tour/native-signed.txt
   cat ui-tour/updater-external-unavailable.txt
-else
-  adb logcat -d -s N2K02Updater:I '*:S' | grep -F 'Rust metadata array scan active'
 fi
 
 # The page walk grants Bluetooth before the baseline; no physical earbuds are paired.

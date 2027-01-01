@@ -23,7 +23,7 @@ wait 4
 back_to Back|Choose earbuds
 tap_to Updates|Home|Experimental updates
 tap Experimental updates
-wait_log Rust metadata array scan active
+updater_result
 tap Experimental updates
 shot 5-updates
 absent Automatic installation (Shizuku)

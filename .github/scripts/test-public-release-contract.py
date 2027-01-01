@@ -5,10 +5,10 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-VERIFIED_EXP = "0.1.0-exp-11a68d0c2f74"
-VERIFIED_SHA = "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698"
-CORE_PIN = "0.1.0-exp-0da0bf8b156e"
-CORE_SHA = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
+VERIFIED_EXP = "0.1.0-exp-118da9bb39a9"
+VERIFIED_SHA = "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f"
+CORE_PIN = "0.1.0-exp-1052b244eaee"
+CORE_SHA = "6b2aacb6b8d17aaf8ddf33eb5c448578a34c6da8282d11aeee1f56adf085d8b8"
 
 def allowed_updater(version, minimum):
     return version == VERIFIED_EXP or (
@@ -25,7 +25,7 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertTrue(allowed_updater("0.1.54", (0, 1, 54)))
         self.assertTrue(allowed_updater("0.2.0", (0, 1, 54)))
         for bad in ("0.1.0-exp-c34ddeea1260", "0.1.0-exp-a75ac468a5bf", "0.1.53", "0.1.0", "0.1.0-exp-15094e780545",
-                    "0.1.0-exp-11a68d0c2f74-SNAPSHOT", "0.1.+", "latest.release", ""):
+                    "0.1.0-exp-118da9bb39a9-SNAPSHOT", "0.1.+", "latest.release", ""):
             self.assertFalse(allowed_updater(bad, (0, 1, 54)), bad)
 
     def test_token_free_source(self):
@@ -47,6 +47,9 @@ class PublicReleaseContract(unittest.TestCase):
             self.assertIn('dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact)', build)
             self.assertIn('requested.version == networkCoreVersion', build)
             self.assertIn('if (name.endsWith("RuntimeClasspath"))', build)
+            self.assertIn('libn2k02_updater_metadata.so") == null', build)
+            self.assertIn('it.name == "networkcore-updater"', build)
+            self.assertIn('it.group == "dev.rikka.shizuku"', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))

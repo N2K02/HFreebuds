@@ -68,10 +68,10 @@ dependencies {
     implementation("dev.n2k02:theme:0.1.0-exp-bbf520932885") {
         version { strictly("0.1.0-exp-bbf520932885") }
     }
-    implementation("dev.n2k02:updater:0.1.0-exp-11a68d0c2f74") {
-        version { strictly("0.1.0-exp-11a68d0c2f74") }
+    implementation("dev.n2k02:updater:0.1.0-exp-118da9bb39a9") {
+        version { strictly("0.1.0-exp-118da9bb39a9") }
     }
-    implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
+    implementation("dev.n2k02:networkcore:0.1.0-exp-1052b244eaee")
 }
 
  
@@ -87,13 +87,13 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
             .flatMap { it.dependencies }
             .filter { it.group == "dev.n2k02" && it.name == "updater" }
         check(updaterDependencies.isNotEmpty()) {
-            "Missing dev.n2k02:updater dependency. Require a pinned version >= 0.1.19."
+            "Missing dev.n2k02:updater dependency. Require the exact verified experiment or a pinned stable version >= 0.1.19."
         }
         updaterDependencies.forEach { dependency ->
-            val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
+            val version = dependency.version ?: error("dev.n2k02:updater must use the exact verified experiment or a pinned stable version >= 0.1.19")
             // Only the independently verified immutable experimental artifact is exempt;
             // verifyUpdaterArtifact still checks its SHA and all resolved classpaths.
-            if (version == "0.1.0-exp-11a68d0c2f74") return@forEach
+            if (version == "0.1.0-exp-118da9bb39a9") return@forEach
             check(Regex("""\d+(?:\.\d+){2,}""").matches(version)) { "Updater must be a pinned numeric release or the exact verified experiment." }
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
@@ -124,8 +124,8 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
                 .mapNotNull { it.moduleVersion }
             val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
                 .associate { it.name to it.version }
-            check(shared == mapOf("theme" to "0.1.0-exp-bbf520932885", "updater" to "0.1.0-exp-11a68d0c2f74")) {
-                "$name resolved shared packages $shared; expected published theme 0.1.0-exp-bbf520932885 and updater 0.1.0-exp-11a68d0c2f74."
+            check(shared == mapOf("theme" to "0.1.0-exp-bbf520932885", "updater" to "0.1.0-exp-118da9bb39a9")) {
+                "$name resolved shared packages $shared; expected published theme 0.1.0-exp-bbf520932885 and updater 0.1.0-exp-118da9bb39a9."
             }
             val versions = selected.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
@@ -139,8 +139,8 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 }
 
 // Set these only from the exact independently verified shared ARNE package.
-val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
-val networkCoreChecksum = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
+val networkCoreVersion = "0.1.0-exp-1052b244eaee"
+val networkCoreChecksum = "6b2aacb6b8d17aaf8ddf33eb5c448578a34c6da8282d11aeee1f56adf085d8b8"
 val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
     group = "verification"
     doLast {
@@ -194,8 +194,8 @@ if (System.getProperty("os.name").startsWith("Linux")) {
 }
 
 // Verified exact immutable Maven artifact; no dynamic or general experimental version exception.
-val verifiedUpdaterVersion = "0.1.0-exp-11a68d0c2f74"
-val verifiedUpdaterChecksum = "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698"
+val verifiedUpdaterVersion = "0.1.0-exp-118da9bb39a9"
+val verifiedUpdaterChecksum = "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f"
 val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
     group = "verification"
     doLast {
@@ -210,11 +210,13 @@ val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
         check(sha == verifiedUpdaterChecksum) { "Updater AAR checksum mismatch" }
         ZipFile(original).use { aar ->
             for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"))
-                check(aar.getEntry("jni/$abi/libn2k02_updater_metadata.so") != null) { "Updater native metadata ABI missing: $abi" }
+                check(aar.getEntry("jni/$abi/libn2k02_updater_metadata.so") == null) { "Obsolete updater native metadata present: $abi" }
         }
         for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
             val result = configurations.getByName(name).incoming.resolutionResult
             val components = result.allComponents.mapNotNull { it.moduleVersion }
+            check(components.none { it.group == "dev.n2k02" && it.name == "networkcore-updater" }) { "$name must retain full NetworkCore for product images" }
+            check(components.none { it.group == "dev.rikka.shizuku" }) { "$name must not include obsolete updater Shizuku code" }
             val up = components.filter { it.group == "dev.n2k02" && it.name == "updater" }.map { it.version }.distinct()
             val core = components.filter { it.group == "dev.n2k02" && it.name == "networkcore" }.map { it.version }.distinct()
             check(up == listOf(verifiedUpdaterVersion)) { "$name must resolve exact verified updater: $up" }
@@ -230,7 +232,7 @@ val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
                     }
                 check(edges.isNotEmpty() && edges.all { edge ->
                     val requested = edge.requested as org.gradle.api.artifacts.component.ModuleComponentSelector
-                    requested.version == networkCoreVersion && edge.selected.moduleVersion?.version == networkCoreVersion
+                    requested.version == networkCoreVersion && edge.selected.moduleVersion?.let { it.group == "dev.n2k02" && it.name == "networkcore" && it.version == networkCoreVersion } == true
                 }) { "$name must resolve updater's exact declared NetworkCore edge" }
                 logger.lifecycle("$name verified updater's declared NetworkCore edge $networkCoreVersion")
             }
@@ -250,7 +252,7 @@ verifySharedUpdaterVersion.configure { dependsOn(verifyUpdaterArtifact, verifyNe
 val dashboardThemeVersion = "0.1.0-exp-bbf520932885"
 val dashboardThemeSha256 = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
 configurations.configureEach {
-    resolutionStrategy.force("dev.n2k02:theme:$dashboardThemeVersion", "dev.n2k02:updater:0.1.0-exp-11a68d0c2f74")
+    resolutionStrategy.force("dev.n2k02:theme:$dashboardThemeVersion", "dev.n2k02:updater:0.1.0-exp-118da9bb39a9")
 }
 val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
     group = "verification"

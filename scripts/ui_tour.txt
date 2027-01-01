@@ -26,6 +26,8 @@ tap Experimental updates
 wait_log Rust metadata array scan active
 tap Experimental updates
 shot 5-updates
+absent Automatic installation (Shizuku)
+system_palettes
 shell cmd uimode night yes
 wait 4
 expect Experimental updates

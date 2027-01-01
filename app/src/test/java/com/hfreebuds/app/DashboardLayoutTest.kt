@@ -50,8 +50,10 @@ class DashboardLayoutTest {
     @Test fun platformNightWindowUsesNeutralFallbackAndTileNavigationRemains() {
         val night = listOf(File("app/src/main/res/values-night/themes.xml"), File("src/main/res/values-night/themes.xml")).first { it.isFile }.readText()
         val day = listOf(File("app/src/main/res/values/themes.xml"), File("src/main/res/values/themes.xml")).first { it.isFile }.readText()
-        assertTrue(night.contains("android:windowBackground\">#101010"))
+        assertTrue(night.contains("android:windowBackground\">@color/n2k02_window_background"))
         assertTrue(day.contains("android:Theme.Material.Light.NoActionBar"))
-        assertFalse(day.contains("#101010"))
+        assertTrue(day.contains("@color/n2k02_window_background"))
+        assertTrue(night.contains("@color/n2k02_control_accent"))
+        assertTrue(day.contains("@color/n2k02_control_accent"))
     }
 }

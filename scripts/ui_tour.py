@@ -6,6 +6,10 @@ Usage: ui_tour.py PACKAGE STEPS_FILE. One step per line:
 TEXT matches the start of a visible text or description. Screenshots go to ui-tour/.
 """
 import pathlib
+import collections
+import json
+import struct
+import shlex
 import re
 import subprocess
 import sys
@@ -109,6 +113,51 @@ def scroll():
     time.sleep(1)
 
 
+def system_palettes(out):
+    """Check actual painted Android primary roles with both wallpaper seeds;
+    Home keeps its tile navigation so there is no synthetic selected nav."""
+    original = adb("shell", "settings get secure theme_customization_overlay_packages").strip()
+    def capture(mode, seed, previous, name):
+        payload = json.dumps({"android.theme.customization.system_palette": seed,
+                              "android.theme.customization.theme_style": "TONAL_SPOT"})
+        adb("shell", "settings put secure theme_customization_overlay_packages " + shlex.quote(payload))
+        end = time.monotonic()+45
+        while time.monotonic()<end:
+            value = adb("shell", f"cmd overlay lookup android android:color/system_primary_{mode}")
+            matches = re.findall(r"(?:#|0x)([0-9a-fA-F]{8}|[0-9a-fA-F]{6})(?![0-9a-fA-F])", value)
+            if not matches:
+                raise SystemExit(f"Android system primary role unavailable: {value}")
+            rgb = matches[-1]
+            assert len(rgb)==6 or rgb[:2].lower()=="ff", value
+            color = tuple(bytes.fromhex(rgb[-6:]))
+            if color != previous:
+                data = adb("exec-out", "screencap", binary=True)
+                w,h = struct.unpack_from("<II",data)
+                raw = data[-w*h*4:]
+                colors = collections.Counter(zip(raw[0::4],raw[1::4],raw[2::4]))
+                if colors[color]>=20 and (mode!="dark" or colors[(16,16,16)]>=w*h*.02):
+                    (out / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+                    print(f"Actual HFreebuds {mode} primary {color}, painted pixels={colors[color]}", flush=True)
+                    return color
+            time.sleep(1)
+        raise SystemExit(f"Signed UI failed to paint changed {mode} primary {color}")
+    try:
+        adb("shell", "cmd uimode night yes")
+        a = capture("dark","006E3C",None,"system-dark-a")
+        capture("dark","B3261E",a,"system-dark-b")
+        adb("shell", "cmd uimode night no")
+        b = capture("light","B3261E",None,"system-light-b")
+        capture("light","006E3C",b,"system-light-a")
+        assert wait_for("Experimental updates",8) is not None
+    finally:
+        if original=="null":
+            adb("shell","settings delete secure theme_customization_overlay_packages")
+        else:
+            adb("shell","settings put secure theme_customization_overlay_packages "+shlex.quote(original))
+        adb("shell","cmd uimode night no")
+        time.sleep(2)
+
+
 def main():
     package, steps = sys.argv[1], pathlib.Path(sys.argv[2]).read_text().splitlines()
     out = pathlib.Path("ui-tour")
@@ -173,6 +222,8 @@ def main():
             print("  verified:", value, flush=True)
         elif action == "wait":
             time.sleep(float(value))
+        elif action == "system_palettes":
+            system_palettes(out)
         elif action == "shot":
             shot(value)
             print("  shows:", " | ".join(t for n in nodes() if (t := n.get("text") or n.get("content-desc"))), flush=True)

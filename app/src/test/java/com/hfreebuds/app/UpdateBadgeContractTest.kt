@@ -12,12 +12,18 @@ class UpdateBadgeContractTest {
 
     @Test fun publishedUpdaterPinIsCheckedOnEveryAndroidClasspath() {
         val build = source("app/build.gradle.kts")
-        assertTrue(build.contains("dev.n2k02:updater:0.1.0-exp-80a6fbed752f"))
-        assertTrue(build.contains("""check(shared == mapOf("theme" to "0.1.0-exp-8e62557f2b5e", "updater" to "0.1.0-exp-80a6fbed752f"))"""))
+        assertTrue(build.contains("dev.n2k02:updater:0.1.0-exp-f5b2db900457"))
+        assertTrue(build.contains("""check(shared == mapOf("theme" to "0.1.0-exp-bbf520932885", "updater" to "0.1.0-exp-f5b2db900457"))"""))
         assertTrue(build.contains("""listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")"""))
         assertTrue(build.contains("configurations.getByName(name).incoming.resolutionResult.allComponents"))
         assertTrue(build.contains("dependsOn(verifyComposeMaterial3RuntimeAbi)"))
         assertTrue(build.contains("dependsOn(verifySharedUpdaterVersion)"))
+    }
+
+    @Test fun noSilentInstallUntilAllBluetoothSessionsHaveAProvenReservation() {
+        val updater = source("app/src/main/java/com/hfreebuds/app/LiveUpdater.kt")
+        assertFalse(updater.contains(".configureAutoInstall("))
+        assertTrue(updater.contains("UpdateInstallGuard"))
     }
 
     @Test fun homeUpdateTileIsBadgedAndNoBottomMenuIsIntroduced() {

@@ -1,9 +1,10 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-288 -->
+<!-- Compared with: experimental-pr-58-run-291 -->
 
-- Improved: Bluetooth diagnostics distinguish links that closed before receiving data, incomplete replies and read errors without exposing raw error details.
+- Improved: Controls and page colors follow Android's current system theme, with neutral dark cards and the existing tile layout.
+- Improved: Shared verified APK updater; installation remains manual to protect Bluetooth and Find Device sessions.
 
 ## Stable
 <!-- Compared with: v7.8 -->
@@ -13,3 +14,4 @@
 - Improved: Smart Noise learns and applies choices on-device while respecting manual selections and opt-in.
 - Changed: Home tiles and Settings use a consistent neutral charcoal design.
 - Improved: Shared APK updater metadata handling.
+- Improved: Adaptive system control colors and consistent window surfaces.

@@ -1,9 +1,10 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-297 -->
+<!-- Compared with: experimental-pr-58-run-298 -->
 
-- Changed: Experimental APKs now use the signed, shrunk release build that is exercised by startup tests.
+- Improved: The Rust Bluetooth receiver indexes parameters during frame traversal, without an intermediate frame table.
+- Added: Regression coverage for fragmented, malformed and duplicate-parameter frames.
 
 ## Stable
 <!-- Compared with: v7.8 -->

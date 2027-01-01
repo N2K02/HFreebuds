@@ -1,9 +1,9 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-295 -->
+<!-- Compared with: experimental-pr-58-run-297 -->
 
-- Changed: Earbud model recognition uses bounded Rust matching against the existing device catalog, preserving longest-match selection and Unicode compatibility.
+- Changed: Experimental APKs now use the signed, shrunk release build that is exercised by startup tests.
 
 ## Stable
 <!-- Compared with: v7.8 -->

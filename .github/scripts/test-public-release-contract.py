@@ -78,6 +78,15 @@ class PublicReleaseContract(unittest.TestCase):
         )
         self.assertNotIn('github.head_ref !=', build)
 
+    def test_both_channels_publish_the_minified_variant(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        self.assertIn('APK_INPUT=app/build/outputs/apk/release/app-release-unsigned.apk', build)
+        self.assertNotIn('app/outputs/apk/debug', build)
+        self.assertNotIn('app-debug.apk', build)
+        self.assertIn('testDebugUnitTest assembleRelease :nativeprobe:assembleDebug', build)
+        self.assertIn('--out smoke-release.apk "$APK_INPUT"', build)
+        self.assertIn('--out "${APK_NAME:-$APP-$VERSION}.apk" "$APK_INPUT"', build)
+
     def test_the_minified_release_is_started_before_anything_is_published(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()
         self.assertIn('script: bash scripts/verify_release_startup.sh', build)

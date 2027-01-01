@@ -76,6 +76,34 @@ class HuaweiPacket(val command: Int, val params: LinkedHashMap<Int, ByteArray> =
 
         /** Parses one complete frame (checksum already checked). Never accept partial TLV values. */
         fun parse(frame: ByteArray): HuaweiPacket? {
+            if (NativeApp.AVAILABLE) {
+                val ranges = try { NativeApp.indexTlvs(frame) }
+                catch (_: LinkageError) { null }
+                catch (_: SecurityException) { null }
+                if (ranges != null) decodeTlvs(frame, ranges)?.let { return it }
+            }
+            return parseKotlin(frame)
+        }
+
+        /** Native output is checked before indexing or copying any value. */
+        internal fun decodeTlvs(frame: ByteArray, ranges: IntArray): HuaweiPacket? {
+            if (frame.size !in 8..(MAX_BODY + FRAME_OVERHEAD) || frame[0] != 0x5A.toByte() ||
+                ((frame[1].u8() shl 8) or frame[2].u8()) + FRAME_OVERHEAD != frame.size ||
+                ranges.size > 768 || ranges.size % 3 != 0) return null
+            val params = LinkedHashMap<Int, ByteArray>()
+            for (i in ranges.indices step 3) {
+                val type = ranges[i]
+                val start = ranges[i + 1]
+                val len = ranges[i + 2]
+                if (type !in 0..255 || start < 8 || len !in 0..255 ||
+                    start > frame.size - 2 - len || params.containsKey(type) ||
+                    frame[start - 2].u8() != type || frame[start - 1].u8() != len) return null
+                params[type] = frame.copyOfRange(start, start + len)
+            }
+            return HuaweiPacket((frame[4].u8() shl 8) or frame[5].u8(), params)
+        }
+
+        internal fun parseKotlin(frame: ByteArray): HuaweiPacket? {
             if (frame.size !in 8..(MAX_BODY + FRAME_OVERHEAD) || frame[0] != 0x5A.toByte()) return null
             val declared = (frame[1].u8() shl 8) or frame[2].u8()
             if (declared + FRAME_OVERHEAD != frame.size) return null

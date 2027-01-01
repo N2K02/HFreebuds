@@ -7,5 +7,6 @@ public final class NativeApp {
     static { boolean ok; try { System.loadLibrary("n2k02_app_native"); ok = true; }
         catch (LinkageError | SecurityException e) { ok = false; } AVAILABLE = ok; }
     public static native int learnNoiseHabit(int day, int today, int mode, float[] state);
+    public static native int[] indexTlvs(byte[] frame);
     public static native int scanFrames(byte[] input, int used, int[] offsetsAndSizes);
 }

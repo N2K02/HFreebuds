@@ -53,6 +53,12 @@ public final class NativeProbe extends Instrumentation {
         check(((Integer)m.invoke(null,data,data.length,pairs))==((1<<16)|12),"frame resync and partial");
         check(pairs[0]==4&&pairs[1]==8,"frame offset/length");
         check(((Integer)m.invoke(null,data,data.length+1,pairs))==-1,"invalid input");
+        java.lang.reflect.Method index = bridge.getMethod("indexTlvs", byte[].class);
+        byte[] raw = new byte[]{0x5a,0,12,0,1,8,3,1,9,1,0,3,2,4,5,0,0};
+        int[] values = (int[]) index.invoke(null, (Object)raw);
+        check(java.util.Arrays.equals(values,new int[]{3,13,2,1,11,0}),"TLV order/last duplicate");
+        raw[12]=100; // A structurally incomplete TLV must not return partial params.
+        check(index.invoke(null, (Object)raw)==null,"TLV malformed rejection");
         java.lang.reflect.Method learn=bridge.getMethod("learnNoiseHabit",int.class,int.class,int.class,float[].class);
         float[] state=new float[6];
         check(((Integer)learn.invoke(null,-1,100,1,state))==0&&state[4]==1f,"habit native first vote");

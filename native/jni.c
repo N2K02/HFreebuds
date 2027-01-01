@@ -20,3 +20,20 @@ JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_learnNoiseHabit(JNIEnv *
  if(result==0)(*env)->SetFloatArrayRegion(env,state,0,6,values);
  return result;
 }
+
+extern int32_t index_frame_tlvs(const uint8_t*,size_t,int32_t*,size_t);
+JNIEXPORT jintArray JNICALL Java_com_hfreebuds_app_NativeApp_indexTlvs(JNIEnv *env,jclass cls,jbyteArray frame){
+ (void)cls;
+ if(!frame)return NULL;
+ jsize n=(*env)->GetArrayLength(env,frame);
+ if(n<8||n>4101)return NULL;
+ jbyte input[4101];
+ jint raw[768];
+ (*env)->GetByteArrayRegion(env,frame,0,n,input);
+ if((*env)->ExceptionCheck(env))return NULL;
+ jint result=index_frame_tlvs((const uint8_t*)input,(size_t)n,raw,768);
+ if(result<0||result>256)return NULL;
+ jintArray output=(*env)->NewIntArray(env,result*3);
+ if(output&&result)(*env)->SetIntArrayRegion(env,output,0,result*3,raw);
+ return output;
+}

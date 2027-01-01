@@ -74,3 +74,94 @@ fn learn_habit(day:i32,today:i32,mode:i32,v:&mut [f32])->bool {
  }
  #[test]fn malformed_does_not_mutate(){let mut v=[0.0;6];assert!(!learn_habit(0,1,3,&mut v));assert_eq!(v,[0.;6]);}
 }
+
+// Index the validated TLVs of a single complete frame. Preserve LinkedHashMap's
+// first-insertion order and last value for duplicate parameter types. No heap.
+fn index_tlvs(frame: &[u8], out: &mut [i32]) -> Option<usize> {
+    if frame.len() < 8 || frame.len() > MAX || out.len() != 768 || frame[0] != 0x5a
+        || body(frame, 0) != Some(frame.len()) {
+        return None;
+    }
+    let mut seen = [u16::MAX; 256];
+    let mut cursor = 6;
+    let end = frame.len() - 2;
+    let mut count = 0;
+    while cursor < end {
+        if end - cursor < 2 { return None; }
+        let typ = frame[cursor] as usize;
+        let len = frame[cursor+1] as usize;
+        let start = cursor + 2;
+        if len > end - start { return None; }
+        let slot = if seen[typ] == u16::MAX {
+            let s = count;
+            seen[typ] = s as u16;
+            count += 1;
+            s
+        } else { seen[typ] as usize };
+        out[slot*3] = typ as i32;
+        out[slot*3+1] = start as i32;
+        out[slot*3+2] = len as i32;
+        cursor = start + len;
+    }
+    Some(count)
+}
+
+// SAFETY: C supplies exclusive bounded output storage and a separate valid frame;
+// no memory is retained across the call. The caller discards the output on error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn index_frame_tlvs(b: *const u8, n: usize, out: *mut i32, m: usize) -> i32 {
+    if b.is_null() || out.is_null() || !(8..=MAX).contains(&n) || m != 768 { return -1; }
+    index_tlvs(unsafe { core::slice::from_raw_parts(b, n) },
+        unsafe { core::slice::from_raw_parts_mut(out, m) }).map_or(-1, |n| n as i32)
+}
+
+#[cfg(test)]
+mod tlv_tests {
+    use super::*;
+    fn make(tlvs: &[u8]) -> Vec<u8> {
+        let mut b = vec![0x5a, 0, 0, 0, 1, 8];
+        b[1..3].copy_from_slice(&((3 + tlvs.len()) as u16).to_be_bytes());
+        b.extend(tlvs);
+        b.extend(crc(&b).to_be_bytes());
+        b
+    }
+
+    #[test]
+    fn duplicate_parameters_keep_order_and_replace_value() {
+        let b = make(&[3,1,9,1,0,3,2,4,5]);
+        let mut out = [0;768];
+        assert_eq!(index_tlvs(&b, &mut out), Some(2));
+        assert_eq!(&out[..6], &[3,13,2,1,11,0]);
+    }
+    #[test]
+    fn exhaustive_types_and_zero_length() {
+        let data: Vec<u8> = (0..=255u8).flat_map(|t| [t,0]).collect();
+        let mut out = [0;768];
+        assert_eq!(index_tlvs(&make(&data), &mut out), Some(256));
+        for (i, slot) in out.chunks_exact(3).enumerate() {
+            assert_eq!(slot, &[i as i32, (8+i*2) as i32,0]);
+        }
+    }
+    #[test]
+    fn rejects_partial_and_bad_envelope() {
+        let mut out = [0;768];
+        for t in [&[1][..], &[1,2,9][..]] { assert_eq!(index_tlvs(&make(t), &mut out),None); }
+        let mut b = make(&[1,0]); b[2] ^= 1;
+        assert_eq!(index_tlvs(&b,&mut out),None);
+        assert_eq!(index_tlvs(&[],&mut out),None);
+        assert_eq!(index_tlvs(&[0;MAX+1],&mut out),None);
+    }
+    #[test]
+    fn malformed_generated_frames_do_not_panic_or_escape_bounds() {
+        let mut out = [0;768];
+        let mut seed = 9u32;
+        for n in 0..=4093 {
+            let tlvs: Vec<u8> = (0..n).map(|_|{seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);(seed>>24) as u8}).collect();
+            let f = make(&tlvs);
+            if let Some(num) = index_tlvs(&f,&mut out) {
+                assert!(num<=256);
+                for x in out[..num*3].chunks_exact(3) {assert!((0..256).contains(&x[0]));assert!(x[1]>=8&&x[1]+x[2]<=f.len() as i32-2);}
+            }
+        }
+    }
+}

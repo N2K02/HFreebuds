@@ -246,3 +246,59 @@ mod packet_batch_tests{
         assert_eq!(scan_packets(&data,&mut out),Some((7*259<<16)|data.len() as i32));
     }
 }
+
+// Complete an outgoing frame from its already bounded, ordered TLV payload.
+// Validate every TLV before touching the envelope, then write header and CRC.
+// The input allocation is owned by Kotlin, so one frame buffer is sufficient.
+fn complete_frame(frame:&mut[u8],command:i32)->bool{
+    if !(8..=MAX).contains(&frame.len()) || !(0..=0xffff).contains(&command){return false;}
+    let end=frame.len()-2;
+    let mut pos=6;
+    let mut seen=[false;256];
+    while pos<end{
+        if end-pos<2{return false;}
+        let typ=frame[pos] as usize;let len=frame[pos+1] as usize;
+        if seen[typ]||len>end-pos-2{return false;}
+        seen[typ]=true;pos+=2+len;
+    }
+    let body=(frame.len()-5) as u16;
+    frame[0]=0x5a;frame[1..3].copy_from_slice(&body.to_be_bytes());frame[3]=0;
+    frame[4..6].copy_from_slice(&(command as u16).to_be_bytes());
+    let checksum=crc(&frame[..end]);
+    frame[end..].copy_from_slice(&checksum.to_be_bytes());
+    true
+}
+// SAFETY: JNI passes a local frame buffer exclusively for this bounded call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn complete_outgoing_frame(frame:*mut u8,n:usize,command:i32)->i32{
+    if frame.is_null()||!(8..=MAX).contains(&n){return -1;}
+    if complete_frame(unsafe{core::slice::from_raw_parts_mut(frame,n)},command){0}else{-1}
+}
+#[cfg(test)]
+mod encoder_tests{
+    use super::*;
+    #[test]fn wire_example_and_read_request(){
+        let mut write=[0;11];write[6..9].copy_from_slice(&[1,1,1]);
+        assert!(complete_frame(&mut write,0x2b10));
+        assert_eq!(write,[0x5a,0,6,0,0x2b,0x10,1,1,1,0xa9,0x56]);
+        let mut read=[0;12];read[6..10].copy_from_slice(&[1,0,2,0]);
+        assert!(complete_frame(&mut read,0x2b11));assert!(valid(&read,0));
+        let mut params=[0;768];assert_eq!(index_tlvs(&read,&mut params),Some(2));
+    }
+    #[test]fn largest_legal_frame_with_unique_types(){
+        let mut f=vec![0;MAX];let mut p=6;let end=MAX-2;let mut t=0u8;
+        while p<end{
+            let len=(end-p-2).min(255);
+            f[p]=t;f[p+1]=len as u8;p+=2+len;t+=1;
+        }
+        assert!(complete_frame(&mut f,0xffff));assert!(valid(&f,0));
+        assert_eq!(body(&f,0),Some(MAX));
+    }
+    #[test]fn validation_is_transactional(){
+        for mut f in [vec![0;7],vec![0;MAX+1],vec![0;9],vec![0,0,0,0,0,0,1,2,9,0,0],
+                      vec![0,0,0,0,0,0,1,0,1,0,0,0]] {
+            let before=f.clone();assert!(!complete_frame(&mut f,1));assert_eq!(f,before);
+        }
+        let mut f=[0;8];assert!(!complete_frame(&mut f,-1));assert_eq!(f,[0;8]);
+    }
+}

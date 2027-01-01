@@ -69,6 +69,17 @@ public final class NativeProbe extends Instrumentation {
         check(packets.size()==1&&Boolean.TRUE.equals(used.invoke(reader)),"production native receive batch");
         byte[] rest=new byte[]{body[4],body[5],(byte)(crc>>8),(byte)crc};
         check(((java.util.List<?>)feed.invoke(reader,rest,rest.length)).size()==1,"production partial frame completion");
+        // Exercise the actual production write frame, never issue a Bluetooth command.
+        Class<?> packetClass=Class.forName(TARGET+".HuaweiPacket",true,bridge.getClassLoader());
+        java.util.LinkedHashMap<Integer,byte[]> params=new java.util.LinkedHashMap<>();
+        params.put(1,new byte[]{1});
+        Object packet=packetClass.getConstructor(int.class,java.util.LinkedHashMap.class).newInstance(0x2b10,params);
+        byte[] encoded=(byte[]) packetClass.getMethod("toBytes").invoke(packet);
+        check(java.util.Arrays.equals(encoded,new byte[]{0x5a,0,6,0,0x2b,0x10,1,1,1,(byte)0xa9,0x56}),"production exact outgoing wire frame");
+        check(Boolean.TRUE.equals(packetClass.getMethod("getLastEncodingUsedRust").invoke(packet)),"production outgoing Rust path");
+        java.lang.reflect.Method complete=bridge.getMethod("completeFrame",byte[].class,int.class);
+        byte[] damaged={0,0,0,0,0,0,1,2,9,0,0}; byte[] saved=damaged.clone();
+        check(((Integer)complete.invoke(null,damaged,1))==-1&&java.util.Arrays.equals(saved,damaged),"outgoing malformed rejected unchanged");
         java.lang.reflect.Method learn=bridge.getMethod("learnNoiseHabit",int.class,int.class,int.class,float[].class);
         float[] state=new float[6];
         check(((Integer)learn.invoke(null,-1,100,1,state))==0&&state[4]==1f,"habit native first vote");

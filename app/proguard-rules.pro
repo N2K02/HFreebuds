@@ -13,3 +13,10 @@
     public java.util.List feedPackets(byte[], int);
     public boolean getLastBatchUsedRust();
 }
+
+# Separate signed instrumentation exercises the production outgoing encoder.
+-keep class com.hfreebuds.app.HuaweiPacket {
+    public <init>(int, java.util.LinkedHashMap);
+    public byte[] toBytes();
+    public boolean getLastEncodingUsedRust();
+}

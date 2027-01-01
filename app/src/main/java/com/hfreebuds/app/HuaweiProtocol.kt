@@ -22,7 +22,14 @@ class HuaweiPacket(val command: Int, val params: LinkedHashMap<Int, ByteArray> =
     /** Single byte param as a signed number (Huawei uses -1 for "off"). */
     fun byte(type: Int): Int? = params[type]?.takeIf { it.size == 1 }?.get(0)?.toInt()
 
-    fun toBytes(): ByteArray {
+    var lastEncodingUsedRust = false
+        private set
+
+    fun toBytes(): ByteArray = encode(true)
+    internal fun toBytesManaged(): ByteArray = encode(false)
+
+    private fun encode(allowNative: Boolean): ByteArray {
+        lastEncodingUsedRust = false
         require(command in 0..0xffff)
         var len = 3 // reserved byte and command
         for ((type, value) in params) {
@@ -31,11 +38,6 @@ class HuaweiPacket(val command: Int, val params: LinkedHashMap<Int, ByteArray> =
             require(len <= MAX_BODY) { "Packet too large" }
         }
         val frame = ByteArray(len + FRAME_OVERHEAD)
-        frame[0] = 0x5A
-        frame[1] = (len shr 8).toByte()
-        frame[2] = len.toByte()
-        frame[4] = (command shr 8).toByte()
-        frame[5] = command.toByte()
         var offset = 6
         for ((type, value) in params) {
             frame[offset++] = type.toByte()
@@ -43,6 +45,20 @@ class HuaweiPacket(val command: Int, val params: LinkedHashMap<Int, ByteArray> =
             value.copyInto(frame, offset)
             offset += value.size
         }
+        if (allowNative && NativeApp.AVAILABLE) {
+            val success = try { NativeApp.completeFrame(frame, command) == 0 }
+            catch (_: LinkageError) { false } catch (_: SecurityException) { false }
+            if (success) {
+                lastEncodingUsedRust = true
+                return frame
+            }
+        }
+        frame[0] = 0x5A
+        frame[1] = (len shr 8).toByte()
+        frame[2] = len.toByte()
+        frame[3] = 0
+        frame[4] = (command shr 8).toByte()
+        frame[5] = command.toByte()
         val crc = crc16(frame, 0, offset)
         frame[offset] = (crc shr 8).toByte()
         frame[offset + 1] = crc.toByte()

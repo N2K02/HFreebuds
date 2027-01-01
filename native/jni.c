@@ -52,3 +52,20 @@ JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_scanPackets(JNIEnv *env,
  if(n>0)(*env)->SetIntArrayRegion(env,words,0,n,out);
  return packed;
 }
+
+extern int32_t complete_outgoing_frame(uint8_t*,size_t,int32_t);
+JNIEXPORT jint JNICALL Java_com_hfreebuds_app_NativeApp_completeFrame(JNIEnv *env,jclass cls,jbyteArray frame,jint command){
+    (void)cls;
+    if(!frame)return -1;
+    jsize n=(*env)->GetArrayLength(env,frame);
+    if(n<8||n>4101||command<0||command>65535)return -1;
+    jbyte input[4101];
+    (*env)->GetByteArrayRegion(env,frame,0,n,input);
+    if((*env)->ExceptionCheck(env))return -1;
+    if(complete_outgoing_frame((uint8_t*)input,(size_t)n,command)!=0)return -1;
+    // Kotlin already owns the payload bytes. Copy back just the envelope.
+    (*env)->SetByteArrayRegion(env,frame,0,6,input);
+    if((*env)->ExceptionCheck(env))return -1;
+    (*env)->SetByteArrayRegion(env,frame,n-2,2,input+n-2);
+    return (*env)->ExceptionCheck(env)?-1:0;
+}

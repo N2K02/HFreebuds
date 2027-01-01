@@ -92,5 +92,16 @@ class TapToTests(unittest.TestCase):
             self.assertEqual(tap.call_count, 3)
 
 
+class UpdaterMarkerTests(unittest.TestCase):
+    def test_actual_marker_required_with_bounded_polling(self):
+        import ui_tour as ui
+        with patch.object(ui, "adb", side_effect=["checking", "Rust metadata array scan active"]), \
+             patch.object(ui.time, "monotonic", side_effect=[0, 0, 1]), patch.object(ui.time, "sleep"):
+            self.assertTrue(ui.wait_log("Rust metadata array scan active"))
+        with patch.object(ui, "adb", return_value="Rust metadata object scan active"), \
+             patch.object(ui.time, "monotonic", side_effect=[0, 0, 46]), patch.object(ui.time, "sleep"):
+            self.assertFalse(ui.wait_log("Rust metadata array scan active"))
+
+
 if __name__ == "__main__":
     unittest.main()

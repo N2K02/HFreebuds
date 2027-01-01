@@ -16,3 +16,7 @@ internal fun dashboardBatteryText(level: Int?, charging: Boolean): String =
         batteryIsLow(level, charging) -> " · Low"
         else -> ""
     }
+
+/** Bound the new accessibility set-progress action to the existing -6..6 dB gain. */
+internal fun accessibleEqGain(value: Float): Int? =
+    if (value.isFinite()) Math.round(value).coerceIn(-6, 6) else null

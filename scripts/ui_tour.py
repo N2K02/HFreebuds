@@ -2,7 +2,7 @@
 """Drives the installed release APK on an emulator and fails when a page is missing or the app dies.
 
 Usage: ui_tour.py PACKAGE STEPS_FILE. One step per line:
-  tap TEXT | tap_to LABEL|SOURCE|DESTINATION | try TEXT | expect TEXT | absent TEXT | type TEXT | back | shell COMMAND | launch | wait SECONDS | shot NAME
+  tap TEXT | tap_to LABEL|SOURCE|DESTINATION | try TEXT | expect TEXT | absent TEXT | type TEXT | back | shell COMMAND | launch | wait SECONDS | wait_log TEXT | shot NAME
 TEXT matches the start of a visible text or description. Screenshots go to ui-tour/.
 """
 import pathlib
@@ -58,6 +58,16 @@ def tap(node):
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
     time.sleep(1)
+
+
+def wait_log(marker, seconds=45):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        logs = adb("logcat", "-d", "-s", "N2K02Updater:I", "*:S", check=False)
+        if marker in logs:
+            return True
+        time.sleep(3)
+    return False
 
 
 def tap_to(label, source, destination):
@@ -157,6 +167,10 @@ def main():
             time.sleep(4)
         elif action == "shell":
             adb("shell", value, check=False)
+        elif action == "wait_log":
+            if not wait_log(value):
+                fail(f"log marker missing: {value}")
+            print("  verified:", value, flush=True)
         elif action == "wait":
             time.sleep(float(value))
         elif action == "shot":

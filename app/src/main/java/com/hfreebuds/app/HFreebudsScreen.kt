@@ -555,10 +555,12 @@ private fun NoiseCard(s: EarbudsState, enabled: Boolean = true) {
                     )
                     IconButton(onClick = { sheet = false }) { Icon(Icons.Rounded.Close, "Close") }
                 }
-                levels.forEachIndexed { i, o ->
-                    RadioItem(i, levels.size, o.label, modeBlurbs[o.label], s.ancLevel == o.value) {
-                        Earbuds.setAnc(s.ancMode ?: 1, o.value)
-                        sheet = false
+                GroupedEntries(levels.size) {
+                    levels.forEachIndexed { i, o ->
+                        RadioItem(i, levels.size, o.label, modeBlurbs[o.label], s.ancLevel == o.value) {
+                            Earbuds.setAnc(s.ancMode ?: 1, o.value)
+                            sheet = false
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))

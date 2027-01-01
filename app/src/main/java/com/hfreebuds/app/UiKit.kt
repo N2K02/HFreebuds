@@ -2,6 +2,8 @@ package com.hfreebuds.app
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.selection.selectable
+import dev.n2k02.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -132,19 +134,11 @@ fun PageScaffold(
 
 // ------------------------------------------------------------ grouped lists (Expressive style)
 
-private val outer = 28.dp
-private val inner = 6.dp
-
-fun groupShape(index: Int, count: Int) = RoundedCornerShape(
-    topStart = if (index == 0) outer else inner, topEnd = if (index == 0) outer else inner,
-    bottomStart = if (index == count - 1) outer else inner, bottomEnd = if (index == count - 1) outer else inner,
-)
-
 /** Small coloured category label above a group, like "SOUND" or "EAR FIT". */
 @Composable
 fun GroupLabel(text: String) {
     Text(
-        text.uppercase(),
+        text,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.primary,
@@ -172,64 +166,36 @@ fun Untested(s: EarbudsState, feature: String) {
     }
 }
 
-/** One segment of a grouped list: a rounded surface whose corners depend on its place in the group. */
+/** Multi-row callers host all rows in one N2K02SettingsGroup; a single row owns one group. */
 @Composable
-fun Segment(
-    index: Int, count: Int, modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null, role: Role? = null, enabled: Boolean = true,
-    content: @Composable () -> Unit,
-) {
-    val base = Modifier.fillMaxWidth().clip(groupShape(index, count))
-    val m = if (onClick != null) base.clickable(enabled = enabled, role = role, onClick = onClick) else base
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = groupShape(index, count),
-        modifier = modifier.alpha(if (enabled) 1f else 0.38f).then(m),
-    ) { content() }
+private fun SettingsEntry(index: Int, count: Int, content: @Composable () -> Unit) {
+    if (count == 1) N2K02SettingsGroup { content() }
+    else {
+        if (index > 0) N2K02SettingsDivider()
+        content()
+    }
 }
 
-/** Title on the left, current value and a chevron on the right. */
 @Composable
 fun NavRow(
     index: Int, count: Int, title: String, value: String? = null, subtitle: String? = null,
     icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit,
 ) {
-    Segment(index, count, onClick = onClick, role = Role.Button, enabled = enabled) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp).heightIn(min = 32.dp),
-        ) {
-            if (icon != null) IconBadge(icon, Modifier.padding(end = 16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
-                subtitle?.let { Note(it) }
-            }
-            if (value != null) {
-                Text(
-                    value, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 8.dp, end = 4.dp).widthIn(max = 190.dp),
-                )
-            }
-            Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    val trailingValue: (@Composable () -> Unit)? = if (value == null) null else {
+        { Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+    SettingsEntry(index, count) {
+        N2K02SettingsRow(title = title, icon = icon ?: Icons.Rounded.Tune,
+            subtitle = subtitle, enabled = enabled, onClick = onClick, trailing = trailingValue)
     }
 }
 
 @Composable
-fun SwitchItem(index: Int, count: Int, title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Segment(index, count, onClick = { onChange(!checked) }, role = Role.Switch, enabled = enabled) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-        ) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
-                subtitle?.let { Note(it) }
-            }
-            Switch(checked = checked, onCheckedChange = null, enabled = enabled)
-        }
+fun SwitchItem(index: Int, count: Int, title: String, subtitle: String?, checked: Boolean,
+               enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    SettingsEntry(index, count) {
+        N2K02SettingsToggleRow(title = title, subtitle = subtitle, icon = Icons.Rounded.ToggleOn,
+            checked = checked, enabled = enabled, onCheckedChange = onChange)
     }
 }
 
@@ -238,17 +204,10 @@ fun RadioItem(
     index: Int, count: Int, title: String, subtitle: String?, selected: Boolean,
     enabled: Boolean = true, onSelect: () -> Unit,
 ) {
-    Segment(index, count, onClick = onSelect, role = Role.RadioButton, enabled = enabled) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-        ) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
-                subtitle?.let { Note(it) }
-            }
-            RadioButton(selected = selected, onClick = null, enabled = enabled)
-        }
+    SettingsEntry(index, count) {
+        N2K02SettingsRow(title = title, subtitle = subtitle, enabled = enabled, showChevron = false,
+            modifier = Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect),
+            trailing = { RadioButton(selected = selected, onClick = null, enabled = enabled) })
     }
 }
 

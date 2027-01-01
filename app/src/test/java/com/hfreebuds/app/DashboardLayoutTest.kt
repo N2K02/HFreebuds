@@ -39,4 +39,12 @@ class DashboardLayoutTest {
         assertTrue(useSingleDashboardColumn(600f, 1.3f))
         assertTrue(useSingleDashboardColumn(600f, 2f))
     }
+    @Test fun accessibilityGainMatchesExistingIntegerBounds() {
+        assertEquals(-6, accessibleEqGain(-100f))
+        assertEquals(6, accessibleEqGain(100f))
+        assertEquals(3, accessibleEqGain(2.6f))
+        assertEquals(-3, accessibleEqGain(-2.6f))
+        assertNull(accessibleEqGain(Float.NaN))
+        assertNull(accessibleEqGain(Float.POSITIVE_INFINITY))
+    }
 }

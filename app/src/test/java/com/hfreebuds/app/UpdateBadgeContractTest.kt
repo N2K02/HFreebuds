@@ -12,8 +12,8 @@ class UpdateBadgeContractTest {
 
     @Test fun publishedUpdaterPinIsCheckedOnEveryAndroidClasspath() {
         val build = source("app/build.gradle.kts")
-        assertTrue(build.contains("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf"))
-        assertTrue(build.contains("""check(shared == mapOf("theme" to "0.1.0-exp-05d6fd1ad0ba", "updater" to "0.1.0-exp-a75ac468a5bf"))"""))
+        assertTrue(build.contains("dev.n2k02:updater:0.1.0-exp-c34ddeea1260"))
+        assertTrue(build.contains("""check(shared == mapOf("theme" to "0.1.0-exp-3139415ce1d1", "updater" to "0.1.0-exp-c34ddeea1260"))"""))
         assertTrue(build.contains("""listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")"""))
         assertTrue(build.contains("configurations.getByName(name).incoming.resolutionResult.allComponents"))
         assertTrue(build.contains("dependsOn(verifyComposeMaterial3RuntimeAbi)"))

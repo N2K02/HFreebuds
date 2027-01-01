@@ -16,6 +16,13 @@ for attempt in 1 2; do
   fi
 done
 python3 scripts/ui_tour.py "$PKG" scripts/ui_tour.txt
+# The actual signed app must activate the shared Rust metadata scanner through its normal update check.
+for attempt in $(seq 1 15); do
+  if adb logcat -d -s N2K02Updater:I '*:S' | grep -Fq 'Rust metadata '; then break; fi
+  sleep 3
+done
+adb logcat -d -s N2K02Updater:I '*:S' | grep -F 'Rust metadata '
+
 # The page walk grants Bluetooth before the baseline; no physical earbuds are paired.
 python3 scripts/reliability.py baseline "$PKG" ui-tour --component "$PKG/.MainActivity"
 python3 scripts/reliability.py ui "$PKG" ui-tour --label Quit

@@ -26,6 +26,12 @@ tap Experimental updates
 wait_log Rust metadata array scan active
 tap Experimental updates
 shot 5-updates
+shell cmd uimode night yes
+wait 4
+expect Experimental updates
+shot 5-updates-dark
+shell cmd uimode night no
+wait 4
 back_to Back|Choose earbuds
 tap Choose earbuds
 expect Choose your earbuds

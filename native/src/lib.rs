@@ -18,9 +18,11 @@ fn body(b:&[u8],j:usize)->Option<usize>{
 fn valid(b:&[u8],j:usize)->bool{
  match body(b,j){Some(total) if total<=b.len()-j=>{let end=j+total-2;crc(&b[j..end])==u16::from_be_bytes([b[end],b[end+1]])},_=>false}
 }
-fn scan(b:&[u8],pairs:&mut [i32])->Option<i32>{
- if b.len()>MAX||pairs.len()<1026{return None}
- let mut start=0usize;let mut count=0usize;
+// Both output formats share one stream traversal; the packet consumer can
+// index TLVs immediately without building an intermediate frame table.
+fn visit_frames(b:&[u8],mut emit:impl FnMut(usize,usize)->Option<()>)->Option<usize>{
+ if b.len()>MAX{return None}
+ let mut start=0usize;
  while start<b.len(){
    while start<b.len()&&b[start]!=0x5a{start+=1}
    if b.len()-start<4{break}
@@ -29,10 +31,19 @@ fn scan(b:&[u8],pairs:&mut [i32])->Option<i32>{
     let mut next=start+1;while next<b.len()&&(b[next]!=0x5a||!valid(b,next)){next+=1}
     if next==b.len(){break}start=next;continue
    }
-   if valid(b,start){pairs[count*2]=start as i32;pairs[count*2+1]=total as i32;count+=1;start+=total}
+   if valid(b,start){emit(start,total)?;start+=total}
    else{start+=1}
  }
- Some(((count as i32)<<16)|(start as i32))
+ Some(start)
+}
+fn scan(b:&[u8],pairs:&mut [i32])->Option<i32>{
+ if pairs.len()<1026{return None}
+ let mut count=0usize;
+ let consumed=visit_frames(b,|start,total|{
+   pairs.get_mut(count*2..count*2+2)?.copy_from_slice(&[start as i32,total as i32]);
+   count+=1;Some(())
+ })?;
+ Some(((count as i32)<<16)|consumed as i32)
 }
 // SAFETY: JNI checks array capacity and supplies separate arrays, exclusively during call.
 #[unsafe(no_mangle)] pub unsafe extern "C" fn scan_frames(b:*const u8,n:usize,p:*mut i32,m:usize)->i32{
@@ -176,16 +187,10 @@ mod tlv_tests {
 const PACKET_WORDS:usize=2052;
 fn scan_packets(b:&[u8],out:&mut[i32])->Option<i32>{
     if b.len()>MAX||out.len()!=PACKET_WORDS{return None;}
-    let mut pairs=[0i32;1026];
-    let found=scan(b,&mut pairs)?;
-    let consumed=(found&0xffff) as usize;
-    let frames=(found>>16) as usize;
     let mut cursor=0usize;
     let mut params=[0i32;768];
-    for frame in pairs[..frames*2].chunks_exact(2) {
-        let start=frame[0] as usize;
-        let size=frame[1] as usize;
-        let Some(count)=index_tlvs(b.get(start..start+size)?,&mut params) else{continue;};
+    let consumed=visit_frames(b,|start,size|{
+        let Some(count)=index_tlvs(b.get(start..start+size)?,&mut params) else{return Some(());};
         if cursor+3+count>out.len(){return None;}
         out[cursor]=start as i32;
         out[cursor+1]=size as i32;
@@ -196,7 +201,8 @@ fn scan_packets(b:&[u8],out:&mut[i32])->Option<i32>{
             out[cursor]=((offset as i32)<<16)|(p[0]<<8)|p[2];
             cursor+=1;
         }
-    }
+        Some(())
+    })?;
     Some(((cursor as i32)<<16)|consumed as i32)
 }
 
@@ -228,6 +234,32 @@ mod packet_batch_tests{
         assert_eq!(v>>16,8);
         assert_eq!(&out[..8],&[4,good.len() as i32,2,((4+13)<<16)|(3<<8)|2,((4+11)<<16)|(1<<8),
             (4+good.len()+invalid.len()) as i32,suffix.len() as i32,0]);
+    }
+    #[test]fn fused_batch_matches_two_stage_reference_for_fragments(){
+        let good=make(0x0108,&[1,0,2,1,9,1,1,8]);
+        let malformed=make(0x0108,&[2,3,1]);
+        let mut bad_crc=good.clone();bad_crc[4]^=1;
+        let mut bytes=vec![0x5a,0x0f,0xff,0];
+        bytes.extend(&good);bytes.extend(&malformed);bytes.extend(&bad_crc);
+        bytes.extend(make(0x2b04,&[]));bytes.extend(&good);
+        for len in 0..=bytes.len(){
+            let b=&bytes[..len];
+            let mut pairs=[0;1026];let found=scan(b,&mut pairs).unwrap();
+            let mut expected=Vec::new();let mut tlvs=[0;768];
+            for pair in pairs[..(found>>16) as usize*2].chunks_exact(2){
+                let start=pair[0] as usize;let size=pair[1] as usize;
+                if let Some(count)=index_tlvs(&b[start..start+size],&mut tlvs){
+                    expected.extend([pair[0],pair[1],count as i32]);
+                    for param in tlvs[..count*3].chunks_exact(3){
+                        expected.push(((start as i32+param[1])<<16)|(param[0]<<8)|param[2]);
+                    }
+                }
+            }
+            let mut out=[0;PACKET_WORDS];let packed=scan_packets(b,&mut out).unwrap();
+            assert_eq!(packed&0xffff,found&0xffff);
+            assert_eq!(packed>>16,expected.len() as i32);
+            assert_eq!(&out[..expected.len()],expected.as_slice());
+        }
     }
     #[test]fn maximum_zero_length_packet_batch_fits(){
         let frame=make(0x0108,&[]);

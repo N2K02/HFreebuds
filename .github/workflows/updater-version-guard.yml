@@ -35,7 +35,7 @@ jobs:
                   versions.append(match.group(1))
           if not versions:
               raise SystemExit("::error::Missing pinned dev.n2k02:updater dependency")
-          verified = "0.1.0-exp-118da9bb39a9"
+          verified = "0.1.0-exp-3de2e7f2c331"
           def allowed(version):
               return version == verified or (
                   re.fullmatch(r"\d+(?:\.\d+){2,}", version) is not None
@@ -43,13 +43,13 @@ jobs:
               )
 
           assert allowed("0.1.19") and allowed("0.2.0") and allowed(verified)
-          for bad in ("0.1.18", "0.1.0", "0.1.0-exp-15094e780545", "0.1.+", "latest.release", ""):
+          for bad in ("0.1.0-exp-118da9bb39a9", "0.1.18", "0.1.0", "0.1.0-exp-15094e780545", "0.1.+", "latest.release", ""):
               assert not allowed(bad)
           for version in versions:
               if not allowed(version):
                   raise SystemExit(f"::error::Updater version '{version}' must be pinned >=0.1.19 or the exact approved experiment")
               if version == verified:
-                  required = ("e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f", "0.1.0-exp-1052b244eaee", "6b2aacb6b8d17aaf8ddf33eb5c448578a34c6da8282d11aeee1f56adf085d8b8",
+                  required = ("e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f", "0.1.0-exp-504f687a4a62", "e2e1f938e16e81935f5ccb5c806e668531d63beed0df3abc8ba0ce0b1539f66a",
                               'dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact)',
                               'requested.version == networkCoreVersion', 'libn2k02_updater_metadata.so") == null', 'it.name == "networkcore-updater"', 'it.group == "dev.rikka.shizuku"')
                   if not all(marker in source for marker in required):

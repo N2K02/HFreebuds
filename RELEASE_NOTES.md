@@ -1,10 +1,10 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-305 -->
+<!-- Compared with: experimental-pr-58-run-306 -->
 
-- Improved: Rust diagnostic chirp directly clears fully silent audio blocks without per-sample phase and channel work.
-- Added: Exact PCM parity tests around silent boundaries and period wrap.
+- Improved: Shared Rust networking and manual updater now use the verified measurement-ledger release.
+- Added: Immutable dependency checks reject retired updater versions and retain artifact verification.
 
 ## Stable
 <!-- Compared with: v7.8 -->

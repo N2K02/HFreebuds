@@ -541,6 +541,13 @@ const CHIRP_FRAMES:usize=441;
 fn chirp_block(out:&mut [i16],start:i64,side:i32,gain:f32)->bool{
     if out.len()!=2*CHIRP_FRAMES || start<0 || start.checked_add(CHIRP_FRAMES as i64).is_none()
         || !(0..=2).contains(&side) || !gain.is_finite() || !(0.0..=0.85).contains(&gain){return false;}
+    // Entire blocks inside the chirp's silent tail need no per-sample
+    // phase or channel work. The end bound excludes the next period.
+    let phase = start % 8820;
+    if phase >= 6174 && phase <= 8820 - CHIRP_FRAMES as i64 {
+        out.fill(0);
+        return true;
+    }
     let rate=44100.0;
     for (i,frame) in out.chunks_exact_mut(2).enumerate(){
         let sample=start+i as i64;
@@ -579,6 +586,29 @@ mod chirp_tests{
         }
         assert!(chirp_block(&mut both,6174,2,0.85));
         assert!(both.iter().all(|&v|v==0));
+    }
+    #[test] fn silent_block_fast_path_matches_original_at_period_edges(){
+        for start in [0,5733,6173,6174,6175,8378,8379,8380,8819,8820,
+                      14994,17199,i64::MAX-441] {
+            for side in 0..=2 {
+                for gain in [0.0f32,0.35,0.85] {
+                    let mut actual=[7i16;882];
+                    let mut expected=[0i16;882];
+                    for (i,frame) in expected.chunks_exact_mut(2).enumerate(){
+                        let sample=start+i as i64;
+                        let pos=(sample%8820) as f64/8820.0;
+                        let freq=2400.0+1000.0*pos;
+                        let v=if pos<0.7 {
+                            (chirp_sin(2.0*core::f64::consts::PI*freq*sample as f64/44100.0)*32767.0*gain as f64) as i16
+                        }else{0};
+                        frame[0]=if side!=1{v}else{0};
+                        frame[1]=if side!=0{v}else{0};
+                    }
+                    assert!(chirp_block(&mut actual,start,side,gain));
+                    assert_eq!(actual,expected,"start={start} side={side} gain={gain}");
+                }
+            }
+        }
     }
     #[test] fn invalid_parameters_do_not_mutate(){
         let mut out=[7i16;882];

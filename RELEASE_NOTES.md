@@ -1,10 +1,10 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-303 -->
+<!-- Compared with: experimental-pr-58-run-305 -->
 
-- Improved: Rust Bluetooth resynchronization consumes already CRC-verified recovery frames without a second CRC pass.
-- Added: Regression tests for fragmented, noisy and malformed receive streams.
+- Improved: Rust diagnostic chirp directly clears fully silent audio blocks without per-sample phase and channel work.
+- Added: Exact PCM parity tests around silent boundaries and period wrap.
 
 ## Stable
 <!-- Compared with: v7.8 -->

@@ -1,10 +1,10 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-58-run-302 -->
+<!-- Compared with: experimental-pr-58-run-303 -->
 
-- Improved: Verified manual-only shared updater removes obsolete privileged installation and metadata JNI code.
-- Improved: Updated full Rust NetworkCore retains official product-image networking.
+- Improved: Rust Bluetooth resynchronization consumes already CRC-verified recovery frames without a second CRC pass.
+- Added: Regression tests for fragmented, noisy and malformed receive streams.
 
 ## Stable
 <!-- Compared with: v7.8 -->

@@ -28,8 +28,23 @@ fn visit_frames(b:&[u8],mut emit:impl FnMut(usize,usize)->Option<()>)->Option<us
    if b.len()-start<4{break}
    let Some(total)=body(b,start) else {start+=1;continue};
    if b.len()-start<total {
-    let mut next=start+1;while next<b.len()&&(b[next]!=0x5a||!valid(b,next)){next+=1}
-    if next==b.len(){break}start=next;continue
+    let mut next=start+1;
+    // Recovery already checks the candidate's CRC. Emit it immediately
+    // rather than returning to the outer loop and validating it again.
+    while next<b.len(){
+     if b[next]==0x5a {
+      if let Some(size)=body(b,next){
+       if size<=b.len()-next {
+        let end=next+size-2;
+        if crc(&b[next..end])==u16::from_be_bytes([b[end],b[end+1]]){
+         emit(next,size)?;start=next+size;break;
+        }
+       }
+      }
+     }
+     next+=1;
+    }
+    if next==b.len(){break}continue
    }
    if valid(b,start){emit(start,total)?;start+=total}
    else{start+=1}
@@ -55,6 +70,38 @@ fn frame()->Vec<u8>{let mut b=vec![0x5a,0,3,0,1,8];b.extend(crc(&b).to_be_bytes(
 #[test]fn crc_known(){assert_eq!(crc(b"123456789"),0x31c3);}
 #[test]fn fragmented_noise(){let f=frame();let mut p=[0;1026];assert_eq!(scan(&f[..5],&mut p),Some(0));let mut b=vec![0x5a,0x0f,0xff,0];b.extend(&f);b.extend(&f);b.push(0x5a);assert_eq!(scan(&b,&mut p),Some((2<<16)|20));assert_eq!(p[..4],[4,8,12,8]);}
 #[test]fn max_batch(){let mut p=[0;1026];let f=frame();let b=f.repeat(512);assert_eq!(scan(&b,&mut p),Some((512<<16)|4096));assert_eq!(scan(&[0;MAX+1],&mut p),None);}
+#[test]fn recovered_frames_match_original_traversal(){
+ fn reference(b:&[u8],mut emit:impl FnMut(usize,usize))->usize {
+  let mut start=0;
+  while start<b.len(){
+   while start<b.len()&&b[start]!=0x5a{start+=1}
+   if b.len()-start<4{break}
+   let Some(total)=body(b,start) else {start+=1;continue};
+   if b.len()-start<total {
+    let mut next=start+1;while next<b.len()&&(b[next]!=0x5a||!valid(b,next)){next+=1}
+    if next==b.len(){break}start=next;continue
+   }
+   if valid(b,start){emit(start,total);start+=total}else{start+=1}
+  }
+  start
+ }
+ let f=frame();let mut bad=f.clone();bad[5]^=1;
+ let mut seed=13u32;
+ for count in [0,1,3,12,40] {
+  let mut data=vec![0x5a,0x0f,0xff,0];
+  for _ in 0..count {
+   seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+   data.extend([0x5a,0x0f,0xff,(seed>>24) as u8]);data.extend(&bad);data.extend(&f);
+  }
+  data.extend(&f);data.extend(&f[..5]);
+  for len in 0..=data.len(){
+   let mut expected=Vec::new();let mut actual=Vec::new();
+   let consumed=reference(&data[..len],|at,size|expected.push((at,size)));
+   assert_eq!(visit_frames(&data[..len],|at,size|{actual.push((at,size));Some(())}),Some(consumed));
+   assert_eq!(actual,expected);
+  }
+ }
+}
 #[test]fn rejects_bad_crc(){let mut f=frame();f[4]^=0xff;let mut p=[0;1026];assert_eq!(scan(&f,&mut p),Some(8));}
 }
 

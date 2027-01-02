@@ -58,5 +58,61 @@ class BackTests(unittest.TestCase):
             adb.assert_not_called()
 
 
+class TapToTests(unittest.TestCase):
+    def test_retry_missed_tap_only_while_source_still_visible(self):
+        import ui_tour as ui
+        source, target, destination = object(), object(), object()
+        with patch.object(ui, "wait_for", side_effect=[
+            source, None, source, target, None, source, target, destination
+        ]), patch.object(ui, "tap") as tap:
+            self.assertTrue(ui.tap_to("Updates", "Home", "Experimental updates"))
+            self.assertEqual(tap.call_count, 2)
+
+    def test_does_not_retry_from_wrong_page(self):
+        import ui_tour as ui
+        with patch.object(ui, "wait_for", side_effect=[
+            object(), None, object(), object(), None, None
+        ]), patch.object(ui, "tap") as tap:
+            self.assertFalse(ui.tap_to("Updates", "Home", "Experimental updates"))
+            self.assertEqual(tap.call_count, 1)
+
+    def test_does_not_accept_already_open_destination(self):
+        import ui_tour as ui
+        with patch.object(ui, "wait_for", side_effect=[object(), object()]), patch.object(ui, "tap") as tap:
+            self.assertFalse(ui.tap_to("Updates", "Home", "Experimental updates"))
+            tap.assert_not_called()
+
+    def test_still_fails_when_all_three_taps_miss(self):
+        import ui_tour as ui
+        source, target = object(), object()
+        with patch.object(ui, "wait_for", side_effect=[
+            source, None, source, target, None, source, target, None, source, target, None
+        ]), patch.object(ui, "tap") as tap:
+            self.assertFalse(ui.tap_to("Updates", "Home", "Experimental updates"))
+            self.assertEqual(tap.call_count, 3)
+
+
+class ManualUpdaterResultTests(unittest.TestCase):
+    def test_successful_ui_result_and_unknown_failure(self):
+        import ui_tour as ui
+        with patch.object(ui, "nodes", return_value=[{"text": "New update available"}]), \
+             patch.object(ui.time, "monotonic", side_effect=[0, 1]):
+            self.assertEqual(ui.wait_updater_result(), "New update available")
+        with patch.object(ui, "nodes", return_value=[{"text": "Metadata parser error"}]), \
+             patch.object(ui.time, "monotonic", side_effect=[0, 1, 61]), patch.object(ui.time, "sleep"):
+            self.assertIsNone(ui.wait_updater_result())
+
+
+class UpdaterMarkerTests(unittest.TestCase):
+    def test_actual_marker_required_with_bounded_polling(self):
+        import ui_tour as ui
+        with patch.object(ui, "adb", side_effect=["checking", "Rust metadata array scan active"]), \
+             patch.object(ui.time, "monotonic", side_effect=[0, 0, 1]), patch.object(ui.time, "sleep"):
+            self.assertTrue(ui.wait_log("Rust metadata array scan active"))
+        with patch.object(ui, "adb", return_value="Rust metadata object scan active"), \
+             patch.object(ui.time, "monotonic", side_effect=[0, 0, 46]), patch.object(ui.time, "sleep"):
+            self.assertFalse(ui.wait_log("Rust metadata array scan active"))
+
+
 if __name__ == "__main__":
     unittest.main()

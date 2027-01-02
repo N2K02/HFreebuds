@@ -44,4 +44,16 @@ class EarbudSettingsContractTest {
         assertTrue(page.contains("FindTone.Side.RIGHT"))
     }
 
+    @Test fun settingsGroupsPreserveRealHardwareCommandGuards() {
+        val page = settings()
+        assertTrue(page.contains("""N2K02SettingsGroup(title = "Connect preference")"""))
+        assertTrue(page.contains("""N2K02SettingsGroup(title = "Sound quality / HD audio")"""))
+        assertTrue(page.contains("""N2K02SettingsGroup(title = "Calls")"""))
+        assertTrue(page.contains("if (s.dualEnabled == true)"))
+        assertTrue(page.contains("Earbuds.setDualEnabled(it)"))
+        assertTrue(page.contains("SmartNoise.setEnabled(context, it)"))
+        assertTrue(page.contains("Earbuds.setLowLatency(it)"))
+        assertTrue(page.contains("enabled = !s.hdCallsPending"))
+        assertTrue(page.contains("FindTone.routeVerificationAvailable"))
+    }
 }

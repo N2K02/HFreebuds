@@ -14,6 +14,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -70,6 +75,19 @@ class MainActivity : ComponentActivity() {
         hasPermission.value = checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
         setContent {
             HFreebudsTheme {
+                val background = MaterialTheme.colorScheme.background
+                SideEffect {
+                    val argb = background.toArgb()
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(argb))
+                    window.decorView.setBackgroundColor(argb)
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = argb
+                    if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+                    WindowInsetsControllerCompat(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = background.luminance() > .5f
+                        isAppearanceLightNavigationBars = background.luminance() > .5f
+                    }
+                }
                 HFreebudsScreen(
                     hasPermission = hasPermission.value,
                     onAskPermission = { askPermission.launch(Manifest.permission.BLUETOOTH_CONNECT) },

@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Native release test harness" android:hasCode="true" />
+    <instrumentation android:name="com.hfreebuds.app.nativeverify.NativeProbe"
+        android:targetPackage="com.hfreebuds.app" android:functionalTest="true" />
+</manifest>

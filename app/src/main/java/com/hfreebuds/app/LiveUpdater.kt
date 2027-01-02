@@ -9,7 +9,10 @@ import dev.n2k02.updater.UpdateStatus
 import dev.n2k02.updater.UpdaterController
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** Shared update channel for HFreebuds. Bluetooth connections are not interrupted. */
+/** Manual shared update channel. Silent installation remains unavailable
+ * until ACL/reconnect, tile commands, pending protocol writes and Find AudioTrack
+ * teardown can all share a verified non-mutating idle reservation. A connected
+ * UI badge alone cannot prove that these independent asynchronous paths are idle. */
 internal object LiveUpdater {
     private lateinit var app: Context
     private var instance: UpdaterController? = null

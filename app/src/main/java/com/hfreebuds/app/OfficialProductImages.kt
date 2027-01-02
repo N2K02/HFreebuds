@@ -3,6 +3,10 @@ package com.hfreebuds.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import org.json.JSONObject
+import dev.n2k02.networkcore.ArneHttp
+import dev.n2k02.networkcore.ArneHttpDiagnostics
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -37,11 +41,22 @@ internal object OfficialProductImages {
     private const val maxArchive = 64 * 1024 * 1024
     private const val maxImage = 8 * 1024 * 1024
     private const val maxExpanded = 128L * 1024 * 1024
+    private val http = ArneHttp()
+    private val catalogHost = ArneHttp.Hosts.exact("smarthome-drcn.dbankcdn.cn")
+    private val catalogLimits = ArneHttp.Limits(0, maxConfig, 0, 10_000, 30_000, 40_000, 0)
+    private fun validIdentity(identity: ProductIdentity) =
+        identity.model.matches(Regex("[0-9A-F]{6}")) &&
+        identity.colour.matches(Regex("[0-9A-F]{2}")) && identity.model != "00000A"
+
+    internal fun catalogRequest(identity: ProductIdentity): ArneHttp.Request? =
+        if (!validIdentity(identity)) null else ArneHttp.Request.get(
+            "$base${identity.model}/${identity.model}.json", catalogHost,
+            ArneHttp.Operation.METADATA, emptyMap(), catalogLimits)
+
     private val names = listOf("iv_device_logo.png", "device_icon.png", "mediacontroller_icon.png", "ota_device_icon.png", "ota_device.png")
 
     fun archiveName(identity: ProductIdentity, json: String): String? = runCatching {
-        if (!identity.model.matches(Regex("[0-9A-F]{6}")) ||
-            !identity.colour.matches(Regex("[0-9A-F]{2}")) || identity.model == "00000A") return null
+        if (!validIdentity(identity)) return null
         val root = JSONObject(json)
         if (root.optString("modelId") != identity.model) return null
         val entry = root.getJSONObject("resourceMap").getJSONObject(identity.colour)
@@ -52,9 +67,19 @@ internal object OfficialProductImages {
         expected
     }.getOrNull()
 
-    fun load(cacheDir: File, identity: ProductIdentity): Bitmap? = runCatching {
-        if (!identity.model.matches(Regex("[0-9A-F]{6}")) ||
-            !identity.colour.matches(Regex("[0-9A-F]{2}")) || identity.model == "00000A") return null
+    /** Called on the host's existing I/O dispatcher. Catalogue transport can be
+     * disconnected immediately when the Compose load is superseded. */
+    suspend fun load(cacheDir: File, identity: ProductIdentity): Bitmap? =
+        suspendCancellableCoroutine { task ->
+            val cancellation = ArneHttp.Cancellation()
+            task.invokeOnCancellation { cancellation.cancelAsync() }
+            val bitmap = loadBlocking(cacheDir, identity, cancellation) { task.isActive }
+            if (task.isActive) task.resume(bitmap)
+        }
+
+    private fun loadBlocking(cacheDir: File, identity: ProductIdentity,
+                             cancellation: ArneHttp.Cancellation, current: () -> Boolean): Bitmap? = runCatching {
+        if (!current() || !validIdentity(identity)) return null
         val directory = File(cacheDir, "huawei_product_images")
         if (!directory.isDirectory && !directory.mkdirs()) return null
         val cached = File(directory, "${identity.model}_${identity.colour}.png")
@@ -63,14 +88,24 @@ internal object OfficialProductImages {
             cached.delete()
         }
         val prefix = "$base${identity.model}/"
-        val config = request(prefix + identity.model + ".json") { it.readBounded(maxConfig) } ?: return null
-        val archive = archiveName(identity, config.toString(Charsets.UTF_8)) ?: return null
-        val bytes = request(prefix + archive) { extractImage(it) } ?: return null
+        val req = catalogRequest(identity) ?: return null
+        val config = http.execute(req, cancellation, current, ArneHttpDiagnostics.sink())
+        if (!current() || !config.successful() || config.status != 200) return null
+        val json = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            .decode(java.nio.ByteBuffer.wrap(config.body())).toString()
+        val archive = archiveName(identity, json) ?: return null
+        if (!current()) return null
+        // The archive is not a small HTTP response. Keep the existing bounded
+        // streaming ZIP decoder and 64 MiB/8 MiB/128 MiB limits.
+        val bytes = request(prefix + archive) { extractImage(it, current) } ?: return null
+        if (!current()) return null
         val image = decode(bytes) ?: return null
         val tmp = File.createTempFile("image_", ".tmp", directory)
         try {
             tmp.writeBytes(bytes)
-            tmp.renameTo(cached)
+            if (current()) tmp.renameTo(cached)
         } finally {
             tmp.delete()
         }
@@ -102,15 +137,17 @@ internal object OfficialProductImages {
     }
 
     /** Scan entries without writing paths; cap compressed and decompressed data. */
-    private fun extractImage(input: InputStream): ByteArray? {
+    private fun extractImage(input: InputStream, current: () -> Boolean): ByteArray? {
         val bounded = object : java.io.FilterInputStream(input) {
             var count = 0L
             override fun read(): Int {
+                if (!current()) error("cancelled")
                 val result = super.read()
                 if (result >= 0 && ++count > maxArchive) error("archive too large")
                 return result
             }
             override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (!current()) error("cancelled")
                 val n = super.read(b, off, len)
                 if (n > 0) { count += n; if (count > maxArchive) error("archive too large") }
                 return n
@@ -122,6 +159,7 @@ internal object OfficialProductImages {
         var result: ByteArray? = null
         ZipInputStream(bounded).use { zip ->
             while (true) {
+                if (!current()) error("cancelled")
                 val entry = zip.nextEntry ?: break
                 if (++count > 2048) error("too many entries")
                 val name = entry.name.replace('\\', '/').substringAfterLast('/').lowercase()
@@ -130,6 +168,7 @@ internal object OfficialProductImages {
                 val out = if (capture) ByteArrayOutputStream() else null
                 val buffer = ByteArray(8192)
                 while (true) {
+                    if (!current()) error("cancelled")
                     val n = zip.read(buffer)
                     if (n < 0) break
                     expanded += n
@@ -146,15 +185,4 @@ internal object OfficialProductImages {
         return result
     }
 
-    private fun InputStream.readBounded(limit: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        while (true) {
-            val n = read(buffer)
-            if (n < 0) break
-            if (out.size() + n > limit) error("response too large")
-            out.write(buffer, 0, n)
-        }
-        return out.toByteArray()
-    }
 }

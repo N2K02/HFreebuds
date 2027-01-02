@@ -255,14 +255,18 @@ object Earbuds {
 
     private fun readLoop(sock: BluetoothSocket) {
         val reader = FrameReader()
+        var received = false
+        var decoded = false
+        var failed = false
         val buf = ByteArray(1024)
         try {
             val input = sock.inputStream
             while (scope.isActive) {
                 val n = input.read(buf)
                 if (n < 0) break
-                for (frame in reader.feed(buf, n)) {
-                    val pkt = HuaweiPacket.parse(frame) ?: continue
+                if (n > 0) received = true
+                for (pkt in reader.feedPackets(buf, n)) {
+                    decoded = true
                     synchronized(connectionLock) {
                         if (socket !== sock) return
                         // Raw packet formatting/redaction is expensive under bursty Bluetooth traffic.
@@ -273,7 +277,7 @@ object Earbuds {
                 }
             }
         } catch (e: IOException) {
-            log("Link closed: ${e.message}")
+            failed = true
         }
         synchronized(connectionLock) {
             if (socket === sock) {
@@ -282,8 +286,19 @@ object Earbuds {
                 waiting.cancelSession(sock)
                 runCatching { sock.close() }
                 _state.update { it.copy(link = Link.DISCONNECTED, hdCalls = null, hdCallsPending = false, error = "The earbuds disconnected.") }
-            }
+            } else return
         }
+        val status = try {
+            if (NativeApp.AVAILABLE) NativeApp.linkEndNative(received, decoded, failed) else 0
+        } catch (_: LinkageError) { 0 } catch (_: SecurityException) { 0 }
+        val reason = when (status) {
+            1 -> "RFCOMM closed before receiving bytes"
+            2 -> "RFCOMM closed without a complete decoded packet"
+            3 -> "RFCOMM end of stream after valid traffic"
+            4 -> "RFCOMM read failed after valid traffic"
+            else -> "RFCOMM disconnected"
+        }
+        log("Link closed: $reason")
     }
 
     private fun sessionTarget(expectedAddress: String? = null): BluetoothSocket? {
@@ -396,7 +411,7 @@ object Earbuds {
 
     // ---------------------------------------------------------------- smart noise control
 
-    private val smartNoise = SmartNoiseTurn(SystemClock::elapsedRealtime)
+    private val smartNoise = SmartNoiseTurn(now=SystemClock::elapsedRealtime)
 
     /** The earbuds have just connected: their usual mode may be set once. */
     fun expectSmartNoise(address: String) {
@@ -405,6 +420,8 @@ object Earbuds {
     }
 
     suspend fun awaitSmartNoise() = smartNoise.awaitEnd()
+
+    fun cancelSmartNoise() = smartNoise.end()
 
     /** The person is about to pick a mode, so the automatic one stays away. */
     fun holdSmartNoise(address: String) = smartNoise.personChose(address)
@@ -418,13 +435,14 @@ object Earbuds {
     private suspend fun applySmartNoise(target: BluetoothSocket) {
         val s = _state.value
         val address = s.address ?: return
+        if (!SmartNoise.enabled(app)) { smartNoise.end(); return }
         if (!smartNoise.isOpen(address) || sessionTarget(address) !== target) return
         smartNoiseChange(SmartNoise.expected(app, address), s.ancMode, s.profile?.awareness == true)?.let { mode ->
             val packet = ancPacket(mode, null)
             // Decided while holding the writer lock: a pick made up to here cancels it, and a later
             // one is written after it.
             val sent = writeLock.withLock {
-                sendToSession(target, { sessionTarget(address)?.takeIf { it === target && smartNoise.claim(address) } }) {
+                sendToSession(target, { sessionTarget(address)?.takeIf { it === target && smartNoise.claim(address) { SmartNoise.enabled(app) } } }) {
                     writeToSocket(it, packet.toBytes(), packet.toString())
                 }
             }
@@ -499,11 +517,11 @@ object Earbuds {
             Cmd.TRIPLE_TAP_READ -> parseTapReport(p)?.let { report ->
                 _state.update { it.copy(tripleTap = report.gesture, tripleTapOptions = report.options ?: it.tripleTapOptions) }
             }
-            Cmd.LONG_TAP_READ -> if (p.byte(1) != null || p.byte(2) != null) {
-                _state.update { it.copy(longTap = Gesture(p.byte(1), p.byte(2), p.byte(4))) }
+            Cmd.LONG_TAP_READ -> decodeGesture(p,2)?.let { gesture ->
+                _state.update { it.copy(longTap=gesture) }
             }
-            Cmd.LONG_TAP_ANC_READ -> if (p.byte(1) != null || p.byte(2) != null) {
-                _state.update { it.copy(longTapAnc = Gesture(p.byte(1), p.byte(2))) }
+            Cmd.LONG_TAP_ANC_READ -> decodeGesture(p,3)?.let { gesture ->
+                _state.update { it.copy(longTapAnc=gesture) }
             }
             Cmd.SWIPE_READ -> p.byte(1)?.let { v -> _state.update { it.copy(swipe = v) } }
             Cmd.LANGUAGE_READ -> p.params[3]?.takeIf { it.size > 1 }?.let { v ->

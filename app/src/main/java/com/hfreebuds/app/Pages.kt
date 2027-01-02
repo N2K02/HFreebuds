@@ -1,6 +1,15 @@
 package com.hfreebuds.app
 
 import android.content.ClipData
+import dev.n2k02.theme.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.key
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -13,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,11 +100,7 @@ import kotlinx.coroutines.launch
 /** A free-standing rounded panel for content that isn't a list row. */
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        
-        modifier = modifier.fillMaxWidth(),
-    ) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() } }
+    dev.n2k02.theme.N2K02DashboardPanel(modifier.fillMaxWidth()) { content() }
 }
 
 private class DialogSpec(val title: String, val options: List<Option>, val selected: Int?, val onSelect: (Int) -> Unit)
@@ -135,20 +141,20 @@ fun GesturesPage(onBack: () -> Unit) {
         item {
             // Equal-ish tabs that never wrap: each gets space in proportion to its label.
             Column {
-                Row(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     tabs.forEachIndexed { i, name ->
                         val selected = shown == i
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .weight(name.length.toFloat() + 2f)
-                                .clickable(role = Role.Tab) { tab = i },
+                                .widthIn(min = 72.dp).heightIn(min = 48.dp)
+                                .selectable(selected = selected, role = Role.Tab) { tab = i },
                         ) {
                             Text(
                                 name, maxLines = 1, softWrap = false,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 14.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
                             )
                             Box(
                                 Modifier
@@ -197,12 +203,14 @@ fun GesturesPage(onBack: () -> Unit) {
                         if (a.left != null) add(1 to a.left)
                         if (a.right != null && p.longTapRight) add(2 to a.right)
                     }
-                    rows.forEachIndexed { i, (side, value) ->
-                        item {
-                            val name = if (side == 1) "Left bud" else "Right bud"
-                            NavRow(i, rows.size, name, labelOf(Options.longTapAnc, value)) {
-                                dialog = DialogSpec("Noise control cycle, ${name.lowercase()}", Options.longTapAnc, value) {
-                                    Earbuds.setLongTapAnc(side, it)
+                    if (rows.isNotEmpty()) item {
+                        GroupedEntries(rows.size) {
+                            rows.forEachIndexed { i, (side, value) ->
+                                val name = if (side == 1) "Left bud" else "Right bud"
+                                NavRow(i, rows.size, name, labelOf(Options.longTapAnc, value)) {
+                                    dialog = DialogSpec("Noise control cycle, ${name.lowercase()}", Options.longTapAnc, value) {
+                                        Earbuds.setLongTapAnc(side, it)
+                                    }
                                 }
                             }
                         }
@@ -223,6 +231,11 @@ fun GesturesPage(onBack: () -> Unit) {
     dialog?.let { d -> ChoiceDialog(d.title, d.options, d.selected, d.onSelect) { dialog = null } }
 }
 
+@Composable
+internal fun GroupedEntries(count: Int, content: @Composable () -> Unit) {
+    if (count > 1) N2K02SettingsGroup { content() } else content()
+}
+
 private fun androidx.compose.foundation.lazy.LazyListScope.sideRows(
     g: Gesture, options: List<Option>, name: String,
     set: (side: Int, value: Int) -> Unit,
@@ -233,10 +246,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sideRows(
         if (g.left != null) add(Triple(1, "Left bud", g.left))
         if (g.right != null && rightEnabled) add(Triple(2, "Right bud", g.right))
     }
-    rows.forEachIndexed { i, (side, label, value) ->
-        item {
-            NavRow(i, rows.size, label, labelOf(options, value)) {
-                open(DialogSpec("$name ${label.lowercase()}", options, value) { set(side, it) })
+    if (rows.isNotEmpty()) item {
+        GroupedEntries(rows.size) {
+            rows.forEachIndexed { i, (side, label, value) ->
+                NavRow(i, rows.size, label, labelOf(options, value)) {
+                    open(DialogSpec("$name ${label.lowercase()}", options, value) { set(side, it) })
+                }
             }
         }
     }
@@ -266,20 +281,18 @@ fun SoundEffectsPage(onBack: () -> Unit) {
         item { GroupLabel("Official preset EQ profiles") }
         val available = s.eqAvailable
         val presets = p.eqPresets.filter { available == null || it.value in available }.ifEmpty { p.eqPresets }
-        presets.forEachIndexed { i, o ->
-            item {
-                RadioItem(i, presets.size, o.label, presetBlurbs[o.label], s.eqPreset == o.value) { Earbuds.setEq(o.value) }
+        if (presets.isNotEmpty()) item {
+            GroupedEntries(presets.size) {
+                presets.forEachIndexed { i, o ->
+                    RadioItem(i, presets.size, o.label, presetBlurbs[o.label], s.eqPreset == o.value) { Earbuds.setEq(o.value) }
+                }
             }
         }
         item { Untested(s, "eq") }
         item { GroupLabel("More EQ profiles") }
         item {
-            Segment(0, 1, onClick = { editor = true }, role = Role.Button) {
-                Text(
-                    "Add custom EQ profiles", color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(20.dp),
-                )
+            N2K02SettingsGroup {
+                N2K02SettingsRow(title = "Add custom EQ profiles", icon = Icons.Rounded.GraphicEq, onClick = { editor = true })
             }
         }
     }
@@ -302,7 +315,7 @@ private fun CustomEqSheet(onDismiss: () -> Unit) {
     var saved by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.padding(horizontal = 20.dp).navigationBarsPadding(),
+            Modifier.padding(horizontal = 20.dp).navigationBarsPadding().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Custom EQ", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -320,11 +333,11 @@ private fun CustomEqSheet(onDismiss: () -> Unit) {
                             Text("  Reset")
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         eqBands.forEachIndexed { i, label ->
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("${gains[i]}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                VerticalGain(gains[i]) { gains[i] = it; saved = false }
+                                VerticalGain(label, gains[i]) { gains[i] = it; saved = false }
                                 Text(label, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
                             }
                         }
@@ -343,14 +356,19 @@ private fun CustomEqSheet(onDismiss: () -> Unit) {
 
 /** A vertical slider from -6 to +6 dB in 1 dB steps, drawn and dragged by hand. */
 @Composable
-private fun VerticalGain(value: Int, onChange: (Int) -> Unit) {
+private fun VerticalGain(band: String, value: Int, onChange: (Int) -> Unit) {
     val track = MaterialTheme.colorScheme.surfaceVariant
     val fill = MaterialTheme.colorScheme.primary
     val thumb = MaterialTheme.colorScheme.onSurface
     Canvas(
         Modifier
-            .width(26.dp)
+            .width(48.dp)
             .height(190.dp)
+            .semantics {
+                contentDescription = "$band Hz EQ gain"
+                progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), -6f..6f, 11)
+                setProgress { gain -> accessibleEqGain(gain)?.let { onChange(it); true } ?: false }
+            }
             .pointerInput(Unit) {
                 fun set(y: Float) {
                     val pad = 12.dp.toPx()
@@ -418,76 +436,59 @@ internal fun EarbudSettingsPage(
     val toneError by FindTone.error.collectAsState()
     PageScaffold("Earbud settings", onBack) {
         toneError?.let { message -> item { Panel { Text(message) } } }
-        if (s.dualEnabled != null) {
-            item { GroupLabel("Connect preference") }
-            item {
-                SwitchItem(0, 1, "Multi connect", null, s.dualEnabled == true) { Earbuds.setDualEnabled(it) }
-            }
-            item {
-                Note(
-                    "Stay connected to multiple devices and switch between them seamlessly.",
-                    Modifier.padding(horizontal = 12.dp),
-                )
-            }
-            if (s.dualEnabled == true) item {
-                NavRow(0, 1, "Connected devices", null, "Preferred device, connect, disconnect, forget") { openDual() }
-            }
-            item { Untested(s, "dual") }
-        }
-        if (s.profile?.anc == true) {
-            item { GroupLabel("Noise control") }
-            item {
-                var smart by remember { mutableStateOf(SmartNoise.enabled(context)) }
-                SwitchItem(0, 1, "Smart noise control", null, smart) {
-                    smart = it
-                    SmartNoise.setEnabled(context, it)
+        if (s.dualEnabled != null) item {
+            N2K02SettingsGroup(title = "Connect preference") {
+                N2K02SettingsToggleRow(title = "Multi connect", icon = Icons.Rounded.Devices,
+                    subtitle = "Stay connected to multiple devices and switch between them seamlessly.",
+                    checked = s.dualEnabled == true, onCheckedChange = { Earbuds.setDualEnabled(it) })
+                if (s.dualEnabled == true) {
+                    N2K02SettingsDivider()
+                    N2K02SettingsRow(title = "Connected devices", icon = Icons.Rounded.Bluetooth,
+                        subtitle = "Preferred device, connect, disconnect, forget", onClick = openDual)
                 }
             }
-            item {
-                Note(
-                    "Learns which mode you pick at different times of the day and sets it when your earbuds connect, even with the app closed. It needs about three days that agree. What it learns stays on this phone.",
-                    Modifier.padding(horizontal = 12.dp),
-                )
+            Untested(s, "dual")
+        }
+        if (s.profile?.anc == true) item {
+            var smart by remember { mutableStateOf(SmartNoise.enabled(context)) }
+            N2K02SettingsGroup(title = "Noise control") {
+                N2K02SettingsToggleRow(title = "Smart noise control", icon = Icons.Rounded.NoiseAware,
+                    subtitle = "Learns which mode you pick at different times of the day and sets it when your earbuds connect, even with the app closed. It needs about three days that agree. What it learns stays on this phone.",
+                    checked = smart, onCheckedChange = { smart = it; SmartNoise.setEnabled(context, it) })
             }
         }
-        if (s.hdAudio != null) {
-            item { GroupLabel("Sound quality / HD audio") }
-            item {
+        if (s.hdAudio != null) item {
+            N2K02SettingsGroup(title = "Sound quality / HD audio") {
                 RadioItem(0, 2, "Prioritize connection quality", "Balance connection stability with sound quality.", s.hdAudio == false) {
                     Earbuds.setHdAudio(false)
                 }
-            }
-            item {
                 RadioItem(1, 2, "Prioritize sound quality", "High sound quality uses more power. Delay may occur in some scenarios.", s.hdAudio == true) {
                     Earbuds.setHdAudio(true)
                 }
             }
         }
         s.lowLatency?.let { on ->
-            item { Spacer(Modifier.height(6.dp)) }
-            item { SwitchItem(0, 1, "Low audio latency", null, on) { Earbuds.setLowLatency(it) } }
             item {
-                Note(
-                    "To prevent choppy audio in environments with high network congestion, such as airports, this feature is disabled when your earphones are disconnected.",
-                    Modifier.padding(horizontal = 12.dp),
-                )
+                N2K02SettingsGroup(title = "Latency") {
+                    N2K02SettingsToggleRow(title = "Low audio latency", icon = Icons.Rounded.Speed,
+                        subtitle = "To prevent choppy audio in environments with high network congestion, such as airports, this feature is disabled when your earphones are disconnected.",
+                        checked = on, onCheckedChange = { Earbuds.setLowLatency(it) })
+                }
             }
         }
-        if (s.profile == DeviceProfile.FREEBUDS_5 && s.link == Link.CONNECTED) {
-            item { GroupLabel("Calls") }
-            item {
-                SwitchItem(
-                    0, 1, "HD calls",
-                    when {
+        if (s.profile == DeviceProfile.FREEBUDS_5 && s.link == Link.CONNECTED) item {
+            N2K02SettingsGroup(title = "Calls") {
+                N2K02SettingsToggleRow(title = "HD calls", icon = Icons.Rounded.Call,
+                    subtitle = when {
                         s.hdCallsPending -> "Updating…"
                         s.hdCalls == null -> "Status unknown — tap to enable"
-                        else -> null
-                    },
-                    checked = s.hdCalls == true,
-                    enabled = !s.hdCallsPending,
-                ) { Earbuds.setHdCalls(it) }
+                        else -> "Enhances voice call clarity. Results depend on the devices and network; battery use may increase."
+                    }, checked = s.hdCalls == true, enabled = !s.hdCallsPending,
+                    onCheckedChange = { Earbuds.setHdCalls(it) })
+                if (s.hdCallsPending || s.hdCalls == null) Note(
+                    "Enhances voice call clarity. Results depend on the devices and network; battery use may increase.",
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
-            item { Note("Enhances voice call clarity. Results depend on the devices and network; battery use may increase.", Modifier.padding(horizontal = 12.dp)) }
         }
         item { GroupLabel("Audio test") }
         item {
@@ -614,10 +615,12 @@ fun DualPage(onBack: () -> Unit) {
         val devices = s.dualDevices.orEmpty()
         item { Note("★ marks the preferred device.", Modifier.padding(horizontal = 12.dp)) }
         if (devices.isEmpty()) item { Panel { Text("No devices reported yet. Turn on Multi connect and refresh.") } }
-        devices.forEachIndexed { i, d ->
-            item {
-                var menu by remember { mutableStateOf(false) }
-                Segment(i, devices.size) {
+        if (devices.isNotEmpty()) item {
+            N2K02SettingsGroup {
+                devices.forEachIndexed { i, d ->
+                    key(d.mac) {
+                    if (i > 0) N2K02SettingsDivider()
+                    var menu by remember { mutableStateOf(false) }
                     Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { Earbuds.setDualPreferred(d.mac) }) {
                             Icon(if (d.preferred) Icons.Rounded.Star else Icons.Rounded.StarBorder, "Preferred")
@@ -660,6 +663,7 @@ fun DualPage(onBack: () -> Unit) {
                 }
             }
         }
+        }
     }
 }
 
@@ -686,9 +690,10 @@ fun LanguagePage(onBack: () -> Unit) {
             }
         }
         if (languages.isEmpty()) item { Panel { Text("These earbuds didn't report any languages.") } }
-        languages.forEachIndexed { i, l ->
-            item {
-                RadioItem(i, languages.size, l, null, current == l, enabled = connected && !pending) {
+        if (languages.isNotEmpty()) item {
+            GroupedEntries(languages.size) {
+                languages.forEachIndexed { i, l ->
+                    RadioItem(i, languages.size, l, null, current == l, enabled = connected && !pending) {
                     if (address != null && !pending) {
                         pending = true
                         failed = false
@@ -702,6 +707,7 @@ fun LanguagePage(onBack: () -> Unit) {
                     }
                 }
             }
+        }
         }
         if (!connected && languages.isNotEmpty()) item { Panel { Text("Reconnect your earbuds to change the language.") } }
         if (failed) item { Panel { Text("Couldn’t send the language change. Reconnect and try again.") } }
@@ -740,9 +746,9 @@ fun PhoneAudioPage(onBack: () -> Unit) {
                     Note("Codec unknown (${PhoneCodec.lastError ?: "no reason"}). Play something on the earbuds, then refresh.")
                 }
                 Note("Android lets only the system change the codec. Turn on \"Prioritize sound quality\" in Earbud settings, then pick the codec and LDAC quality in Developer options → Bluetooth audio.")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { open(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }, modifier = Modifier.weight(1f)) { Text("Codec settings", maxLines = 1) }
-                    FilledTonalButton(onClick = { open(Settings.ACTION_BLUETOOTH_SETTINGS) }, modifier = Modifier.weight(1f)) { Text("Bluetooth", maxLines = 1) }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { open(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Codec settings") }
+                    FilledTonalButton(onClick = { open(Settings.ACTION_BLUETOOTH_SETTINGS) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Bluetooth") }
                 }
             }
         }
@@ -751,16 +757,16 @@ fun PhoneAudioPage(onBack: () -> Unit) {
                 Text("Left / right balance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Note("Android sets the balance in Accessibility → Audio adjustment. Use the test tones to check it.")
                 if (!FindTone.routeVerificationAvailable) Note(TONE_UNAVAILABLE_MESSAGE)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val pad = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)
-                    FilledTonalButton(onClick = { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) }, contentPadding = pad, modifier = Modifier.weight(1f)) {
-                        Text("Settings", maxLines = 1)
+                    FilledTonalButton(onClick = { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) }, contentPadding = pad, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Settings")
                     }
-                    OutlinedButton(onClick = { FindTone.play(context, FindTone.Side.LEFT, seconds = 2, rising = false) }, enabled = FindTone.routeVerificationAvailable, contentPadding = pad, modifier = Modifier.weight(1f)) {
-                        Text("Test left", maxLines = 1)
+                    OutlinedButton(onClick = { FindTone.play(context, FindTone.Side.LEFT, seconds = 2, rising = false) }, enabled = FindTone.routeVerificationAvailable, contentPadding = pad, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Test left")
                     }
-                    OutlinedButton(onClick = { FindTone.play(context, FindTone.Side.RIGHT, seconds = 2, rising = false) }, enabled = FindTone.routeVerificationAvailable, contentPadding = pad, modifier = Modifier.weight(1f)) {
-                        Text("Test right", maxLines = 1)
+                    OutlinedButton(onClick = { FindTone.play(context, FindTone.Side.RIGHT, seconds = 2, rising = false) }, enabled = FindTone.routeVerificationAvailable, contentPadding = pad, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Test right")
                     }
                 }
             }
@@ -787,21 +793,19 @@ fun AboutPage(onBack: () -> Unit) {
     )
     PageScaffold("About", onBack) {
         if (rows.isEmpty()) item { Panel { Text("Connect your earbuds to see their details.") } }
-        rows.forEachIndexed { idx, (k, v) ->
-            item {
-                Segment(idx, rows.size) {
-                    Row(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-                        Text(k, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(150.dp))
-                        Text(v, style = MaterialTheme.typography.bodyMedium)
-                    }
+        if (rows.isNotEmpty()) item {
+            N2K02SettingsGroup(title = "Device information") {
+                rows.forEachIndexed { idx, (k, v) ->
+                    if (idx > 0) N2K02SettingsDivider()
+                    N2K02SettingsRow(title = k, subtitle = v, showChevron = false)
                 }
             }
         }
-        item { GroupLabel("Shortcuts") }
         item {
-            Panel {
-                Text("Quick Settings tile", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Note("Swipe down twice, tap the pencil and add \"Noise control\" to switch noise control without opening the app.")
+            N2K02SettingsGroup(title = "Shortcuts") {
+                N2K02SettingsRow(title = "Quick Settings tile", icon = Icons.Rounded.ToggleOn,
+                    subtitle = "Swipe down twice, tap the pencil and add \"Noise control\" to switch noise control without opening the app.",
+                    showChevron = false)
             }
         }
     }

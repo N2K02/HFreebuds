@@ -12,13 +12,18 @@ on:
         description: 'Version to release, one decimal place (e.g. 2.0). Leave empty to add 0.1 to the last release.'
         required: false
         default: ''
+      emulator_smoke:
+        description: 'Run optional emulator smoke tests (artifact only, no release)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
 
 # Builds run one at a time, so two quick pushes never get the same version number.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || 'main' }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && inputs.emulator_smoke && format('smoke-{0}', github.ref)) || 'main' }}
   cancel-in-progress: true
 
 env:
@@ -42,13 +47,7 @@ jobs:
 
       - name: Configure APK build channel
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            echo "BUILD_VARIANT=Debug" >> "$GITHUB_ENV"
-            echo "APK_INPUT=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
-          else
-            echo "BUILD_VARIANT=Release" >> "$GITHUB_ENV"
-            echo "APK_INPUT=app/build/outputs/apk/release/app-release-unsigned.apk" >> "$GITHUB_ENV"
-          fi
+          echo "APK_INPUT=app/build/outputs/apk/release/app-release-unsigned.apk" >> "$GITHUB_ENV"
 
       - name: Test public version resolution
         run: bash .github/scripts/test-public-version.sh
@@ -89,13 +88,16 @@ jobs:
           fi
           echo "Version: $ver (previous: ${last:-none})"
 
-          # Release notes = commit titles since the previous release (or the last old-style build).
-          prev=""
-          if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null; then prev="$last"; fi
-          [ -n "$prev" ] || prev=$(git tag -l 'build-*' | sort -V | tail -1 || true)
-          if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
-          changes=$(git log --no-merges --pretty='- %s' $range | head -40)
-          [ -n "$changes" ] || changes="- Rebuild, no code changes"
+          # Channel-specific notes must compare against the previous published APK.
+          # Ignore this same run's tag on a workflow retry.
+          channel=Stable
+          prev="${last:-none}"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            channel=Experimental
+            previous_experimental=$(git tag -l 'experimental-pr-*-run-*' | python3 -c 'import re,sys; n=int(sys.argv[1]); tags=[(int(m.group(1)),line.strip()) for line in sys.stdin if (m:=re.fullmatch(r"experimental-pr-[0-9]+-run-([0-9]+)",line.strip())) and int(m.group(1))<n]; print(max(tags)[1] if tags else "")' "$GITHUB_RUN_NUMBER")
+            [ -z "$previous_experimental" ] || prev="$previous_experimental"
+          fi
+          changes=$(python3 .github/scripts/release_notes.py "$channel" "$prev") || exit 1
           {
             echo "## $APP $ver"
             echo "Version code: $VERSION_CODE"
@@ -129,7 +131,7 @@ jobs:
           yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           chmod +x gradlew
           set -o pipefail
-          ./gradlew --no-daemon testDebugUnitTest assemble$BUILD_VARIANT assembleRelease -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX" 2>&1 | tee build.log || {
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease :nativeprobe:assembleDebug -PnativeReleaseTest=true -PuseN2K02Libraries=true -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX" 2>&1 | tee build.log || {
             # One annotation with the full error text (GitHub caps annotations per step at 10).
             msg=$(grep -E '^e: |error:|What went wrong|Dependency .* requires|compileSdk|Android Gradle plugin' -A3 build.log | head -80 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
             echo "::error title=Build failed::$msg"
@@ -148,28 +150,38 @@ jobs:
           # GitHub turns spaces in download names into dots, so the file is "<App>-<version>.apk".
           "$BT/apksigner" sign \
             --ks "$K/release.p12" --ks-pass env:RP --ks-key-alias release --key-pass env:RP \
-            --out "${APK_NAME:-$APP-$VERSION}.apk" $APK_INPUT
+            --out "${APK_NAME:-$APP-$VERSION}.apk" "$APK_INPUT"
           rm -rf "$K"
           "$BT/apksigner" verify --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
 
       - name: Enable KVM for the release startup test
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.emulator_smoke }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # The pull request's own APK is a debug build, so R8 problems would first show in the stable
-      # release. A throwaway key is enough to start the minified build on an emulator.
+      # Both channels publish the minified release variant. Smoke tests use the same
+      # unsigned input with a separate throwaway key.
       - name: Prepare the minified release for the emulator
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.emulator_smoke }}
         run: |
           set -euo pipefail
           BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
           keytool -genkeypair -keystore "$RUNNER_TEMP/smoke.jks" -storepass throwaway -keypass throwaway \
             -alias smoke -keyalg RSA -keysize 2048 -validity 1 -dname CN=smoke
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/smoke.jks" --ks-pass pass:throwaway \
-            --out smoke-release.apk app/build/outputs/apk/release/app-release-unsigned.apk
+            --out smoke-release.apk "$APK_INPUT"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/smoke.jks" --ks-pass pass:throwaway \
+            --out smoke-probe.apk nativeprobe/build/outputs/apk/debug/nativeprobe-debug.apk
+          "$BT/apksigner" verify smoke-release.apk
+          "$BT/apksigner" verify smoke-probe.apk
+          if unzip -l smoke-probe.apk | grep -Eq 'libn2k02_app_native.so|libn2k02_updater_metadata.so'; then
+            echo "Probe must not contain target libraries"; exit 1
+          fi
 
       - name: Start the minified release and walk through its pages
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.emulator_smoke }}
         uses: reactivecircus/android-emulator-runner@v2
         timeout-minutes: 20
         with:
@@ -182,7 +194,7 @@ jobs:
           script: bash scripts/verify_release_startup.sh
 
       - name: Keep the page screenshots
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.emulator_smoke }}
         uses: actions/upload-artifact@v7
         with:
           name: ui-tour
@@ -197,7 +209,7 @@ jobs:
           path: ${{ env.APK_NAME || format('{0}-{1}', env.APP, env.VERSION) }}.apk
 
       - name: Publish APK as a release (easy phone download)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.emulator_smoke)
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.VERSION }}

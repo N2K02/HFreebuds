@@ -3,7 +3,11 @@ package com.hfreebuds.app
 import android.annotation.SuppressLint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
+import dev.n2k02.theme.*
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -243,6 +247,8 @@ private fun HomePage(
             )
         },
     ) { padding ->
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val singleColumn = useSingleDashboardColumn(maxWidth.value, LocalDensity.current.fontScale)
         LazyColumn(
             contentPadding = PaddingValues(
                 start = 16.dp, end = 16.dp,
@@ -253,17 +259,17 @@ private fun HomePage(
         ) {
             // Home-only controls: one labeled Bluetooth picker on the left and Quit on the right.
             item {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    FilledTonalButton(onClick = onChoose, enabled = hasPermission) {
+                    FilledTonalButton(onClick = onChoose, enabled = hasPermission, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Rounded.Bluetooth, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(8.dp))
                         Text("Choose earbuds")
                     }
-                    FilledTonalButton(onClick = { FindTone.stop(); Earbuds.quit(); activity?.finishAndRemoveTask() }) {
+                    FilledTonalButton(onClick = { FindTone.stop(); Earbuds.quit(); activity?.finishAndRemoveTask() }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(8.dp))
                         Text("Quit")
@@ -283,7 +289,7 @@ private fun HomePage(
             }
 
             if (s.address != null) item { HuaweiProductImage(s) }
-            item { Hero(s, onChoose = onChoose, onRetry = { savedAddress()?.let(onPick) }) }
+            item { Hero(s, onRetry = { savedAddress()?.let(onPick) }) }
             if (s.address != null) item { PhoneCard(s, enabled = connected) }
 
             if (s.profile != null) {
@@ -317,7 +323,7 @@ private fun HomePage(
                 add(Triple("Updates", Icons.Rounded.SystemUpdate, Page.UPDATES))
                 add(Triple("About", Icons.Rounded.Info, Page.ABOUT))
             }
-            tiles.chunked(2).forEach { pair ->
+            (if (singleColumn) tiles.chunked(1) else tiles.chunked(2)).forEach { pair ->
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         pair.forEach { (title, icon, target) ->
@@ -327,10 +333,11 @@ private fun HomePage(
                                 enabled = tileAvailable(target, connected),
                             ) { if (tileAvailable(target, Earbuds.isConnected)) open(target) }
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        if (!singleColumn && pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
+        }
         }
     }
 }
@@ -361,7 +368,7 @@ private fun HuaweiProductImage(s: EarbudsState) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Hero(s: EarbudsState, onChoose: () -> Unit, onRetry: () -> Unit) {
+private fun Hero(s: EarbudsState, onRetry: () -> Unit) {
     if (s.link == Link.CONNECTED) {
         ConnectedCard(s)
         return
@@ -372,39 +379,21 @@ private fun Hero(s: EarbudsState, onChoose: () -> Unit, onRetry: () -> Unit) {
         Link.FAILED -> "Not connected"
         Link.DISCONNECTED -> if (s.address == null) "Choose your earbuds" else "Disconnected"
     }
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        shape = RoundedCornerShape(32.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
-                ) {
-                    Icon(
-                        if (s.link == Link.CONNECTING) Icons.Rounded.BluetoothSearching else Icons.Rounded.Headphones, null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                    )
-                }
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    (s.profile?.name ?: s.deviceName)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                }
-                if (s.link == Link.CONNECTING) LoadingIndicator(Modifier.size(36.dp))
-            }
-            if (s.profile?.keys?.isEmpty() == true) {
-                Text("Model not in the list: HFreebuds shows whatever these earbuds answer to.", style = MaterialTheme.typography.bodySmall)
-            }
-            s.error?.takeIf { s.link != Link.CONNECTED }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (s.link != Link.CONNECTED && s.link != Link.CONNECTING) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (s.address != null) Button(onClick = onRetry) { Text("Connect") }
-                    FilledTonalButton(onClick = onChoose) { Text("Choose earbuds") }
-                }
-            }
+    val tone = when (s.link) {
+        Link.CONNECTED -> N2K02DashboardTone.GOOD
+        Link.CONNECTING -> N2K02DashboardTone.INFO
+        Link.FAILED -> N2K02DashboardTone.ERROR
+        Link.DISCONNECTED -> N2K02DashboardTone.NEUTRAL
+    }
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+        N2K02DashboardSectionHeader(title, if (s.link == Link.CONNECTING) Icons.Rounded.BluetoothSearching else Icons.Rounded.Headphones,
+            tone = tone, subtitle = s.profile?.name ?: s.deviceName)
+        if (s.profile?.keys?.isEmpty() == true) {
+            Text("Model not in the list: HFreebuds shows whatever these earbuds answer to.", style = MaterialTheme.typography.bodySmall)
+        }
+        s.error?.takeIf { s.link != Link.CONNECTED }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (s.link != Link.CONNECTED && s.link != Link.CONNECTING && s.address != null) {
+            N2K02DashboardAction("Connect", onRetry)
         }
     }
 }
@@ -412,61 +401,34 @@ private fun Hero(s: EarbudsState, onChoose: () -> Unit, onRetry: () -> Unit) {
 @Composable
 private fun ConnectedCard(s: EarbudsState) {
     val battery = s.battery
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Connected", modifier = Modifier.weight(1.1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                IconButton(onClick = { Earbuds.refreshAll() }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", modifier = Modifier.size(18.dp))
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+        N2K02DashboardSectionHeader(
+            title = s.profile?.name ?: s.deviceName ?: "Earbuds",
+            icon = Icons.Rounded.Headphones, tone = N2K02DashboardTone.GOOD,
+            status = "Connected", statusTone = N2K02DashboardTone.GOOD,
+            trailingAction = {
+                IconButton(onClick = { Earbuds.refreshAll() }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
                 }
-                if (s.profile?.tws != false) {
-                    CompactBattery("L", battery?.left, battery?.leftCharging == true, Modifier.weight(0.8f))
-                    CompactBattery("R", battery?.right, battery?.rightCharging == true, Modifier.weight(0.8f))
-                    CompactBattery("Case", battery?.case, battery?.caseCharging == true, Modifier.weight(0.8f))
-                } else {
-                    CompactBattery("Battery", battery?.global, battery?.leftCharging == true || battery?.caseCharging == true, Modifier.weight(1f))
-                }
-            }
-            s.inEar?.let {
-                Text(
-                    if (it) "In your ears" else "Not in your ears",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
+            },
+        )
+        val batteryMetrics = if (s.profile?.tws != false) listOf(
+            batteryMetric("Left", battery?.left, battery?.leftCharging == true),
+            batteryMetric("Right", battery?.right, battery?.rightCharging == true),
+            batteryMetric("Case", battery?.case, battery?.caseCharging == true),
+        ) else listOf(batteryMetric("Battery", battery?.global, battery?.leftCharging == true || battery?.caseCharging == true))
+        N2K02DashboardMetricGrid(batteryMetrics, preferredColumns = 3, compact = true)
+        s.inEar?.let {
+            Text(if (it) "In your ears" else "Not in your ears",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
-@Composable
-private fun CompactBattery(label: String, level: Int?, charging: Boolean, modifier: Modifier = Modifier) {
-    val color = if (batteryIsLow(level, charging)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    Column(
-        modifier, horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(
-                progress = { (level ?: 0) / 100f }, modifier = Modifier.size(48.dp),
-                color = color, strokeWidth = 4.dp,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            )
-            Text(level?.let { "$it%" } ?: "—", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            if (charging) Icon(Icons.Rounded.Bolt, contentDescription = "Charging", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+private fun batteryMetric(label: String, level: Int?, charging: Boolean): N2K02DashboardMetricItem {
+    return N2K02DashboardMetricItem(label, dashboardBatteryText(level, charging),
+        icon = if (charging) Icons.Rounded.Bolt else null,
+        tone = if (batteryIsLow(level, charging)) N2K02DashboardTone.ERROR else N2K02DashboardTone.INFO)
 }
 
 // ============================================================ noise control
@@ -503,7 +465,7 @@ private val modeBlurbs = mapOf(
     "Voice boost" to "Makes voices easier to hear.",
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun NoiseCard(s: EarbudsState, enabled: Boolean = true) {
     val p = s.profile ?: return
@@ -521,8 +483,9 @@ private fun NoiseCard(s: EarbudsState, enabled: Boolean = true) {
     var sheet by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) { if (!enabled) sheet = false }
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.38f),
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -532,6 +495,7 @@ private fun NoiseCard(s: EarbudsState, enabled: Boolean = true) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .then(if (levels.isNotEmpty()) Modifier.clickable(enabled = enabled, role = Role.Button) { if (Earbuds.isConnected) sheet = true } else Modifier)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 4.dp, vertical = 4.dp),
             ) {
                 Text(
@@ -545,7 +509,8 @@ private fun NoiseCard(s: EarbudsState, enabled: Boolean = true) {
                     Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 modes.forEach { (mode, label, icon) ->
                     val selected = enabled && s.ancMode == mode
                     Column(
@@ -590,10 +555,12 @@ private fun NoiseCard(s: EarbudsState, enabled: Boolean = true) {
                     )
                     IconButton(onClick = { sheet = false }) { Icon(Icons.Rounded.Close, "Close") }
                 }
-                levels.forEachIndexed { i, o ->
-                    RadioItem(i, levels.size, o.label, modeBlurbs[o.label], s.ancLevel == o.value) {
-                        Earbuds.setAnc(s.ancMode ?: 1, o.value)
-                        sheet = false
+                GroupedEntries(levels.size) {
+                    levels.forEachIndexed { i, o ->
+                        RadioItem(i, levels.size, o.label, modeBlurbs[o.label], s.ancLevel == o.value) {
+                            Earbuds.setAnc(s.ancMode ?: 1, o.value)
+                            sheet = false
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -610,8 +577,9 @@ private fun PhoneCard(s: EarbudsState, enabled: Boolean = true) {
     LaunchedEffect(enabled) { if (!enabled) ask = false }
     val phone = Build.MODEL
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.38f),
     ) {
         Row(Modifier.padding(start = 20.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
